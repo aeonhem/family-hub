@@ -182,3 +182,15 @@ one's real Bring! password sits on the server:
 5. Put it on the server: `bash deploy_server.sh bring.json` from the PC (or
    copy it there and run `sudo bash web/deploy/setup.sh --bring bring.json`),
    then delete any copy on the server.
+
+## School focus (Erlina's IEP goal, 2027)
+
+From `FOCUS_START` (default `2027-01-29`, the first day of Year 11), the Today
+tab shows a "School focus today" card on school days (Monday to Friday).
+On Erlina's phone she taps **Focused** or **Not focused**; tapping the chosen
+one again clears it. Julian and Sally see what she chose and a Mon-Fri strip
+for the week. Marks are kept on the server only, in `state/focus.json`
+(`{"2027-02-01": true, ...}`), not on the calendar, so nothing shows on the TV
+board. `POST /api/focus {day, focused}` accepts school days from the last
+7 days only; `focused: null` clears a day. Her support teacher reviews the
+counts with her every two weeks.

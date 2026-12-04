@@ -96,6 +96,8 @@ const S = {
   tab: new URLSearchParams(location.search).get('tab') || store.get('tab') || 'today',
   today: null,
   items: [],
+  focus: {}, // Erlina's school focus marks: {'2027-02-01': true, ...}
+  focusStart: null, // first school day to mark (from the server)
   loaded: false,
   dialog: null,
   memoBody: '',
@@ -149,7 +151,10 @@ async function refresh() {
   if (!S.token || !S.me) return;
   if (refreshing) return refreshing;
   refreshing = api('/api/items')
-    .then((d) => { S.today = d.today; S.items = d.items; S.loaded = true; render(); })
+    .then((d) => {
+      S.today = d.today; S.items = d.items; S.focus = d.focus || {}; S.focusStart = d.focus_start || null;
+      S.loaded = true; render();
+    })
     .catch((e) => { if (S.token) snack(e.message); })
     .finally(() => { refreshing = null; });
   return refreshing;
@@ -321,6 +326,7 @@ function todayTab() {
 
   return `<div class="stack">
     ${weatherCard()}
+    ${focusCard()}
     ${pushBanner()}
     <button class="dinner-hero" data-action="dinner" data-day="${today}">
       <span class="label">${svg('dinner')}Dinner tonight${dinner && dinner.time ? ` · ${pretty(dinner.time)}` : ''}</span>
@@ -346,6 +352,35 @@ function todayTab() {
       <span class="meta">Latest memo · ${esc(memoMeta(memo))}</span><span class="text">${esc(memo.title)}</span>
     </div></div>` : ''}
   </div>`;
+}
+
+// Erlina's IEP goal: one tap each school day, Focused or Not focused.
+// Her phone can mark it; Julian and Sally see what she chose.
+const KID = 'Erlina';
+const isSchoolDay = (d) => D.dow(d) >= 1 && D.dow(d) <= 5;
+
+function focusCard() {
+  const today = S.today;
+  if (!S.focusStart || today < S.focusStart || !isSchoolDay(today)) return '';
+  const mark = S.focus[today];
+  const mine = S.me === KID;
+  const week = [0, 1, 2, 3, 4].map((n) => D.add(D.monday(today), n));
+  const focused = week.filter((d) => S.focus[d] === true).length;
+  const notFocused = week.filter((d) => S.focus[d] === false).length;
+  const choice = mine
+    ? `<div class="pills">
+        ${pill('Focused', mark === true, 'focus', 'yes')}
+        ${pill('Not focused', mark === false, 'focus', 'no')}
+      </div>`
+    : `<div class="small-muted">${mark === undefined ? `${KID} hasn't marked today yet.` : `${KID} marked today ${mark ? 'Focused' : 'Not focused'}.`}</div>`;
+  return `<section class="card">
+    <div class="card-head"><span class="card-title">School focus today</span><span class="small-muted">${focused} focused · ${notFocused} not this week</span></div>
+    ${choice}
+    <div class="week">${week.map((d) => {
+      const m = S.focus[d];
+      return `<div class="${m === true ? 'all' : m === false ? 'some' : ''}">${D.short(d)[0]}</div>`;
+    }).join('')}</div>
+  </section>`;
 }
 
 const clockFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -657,6 +692,16 @@ function noteTab(id) {
 // ---------- actions ----------
 
 const actions = {
+  focus(el) {
+    const day = S.today;
+    const want = el.dataset.value === 'yes';
+    // Tapping the chosen one again clears the day.
+    const focused = S.focus[day] === want ? null : want;
+    if (focused === null) delete S.focus[day]; else S.focus[day] = focused;
+    render();
+    write('/api/focus', { day, focused }, focused === null ? 'Cleared' : focused ? 'Marked Focused' : 'Marked Not focused');
+  },
+
   tab(el) {
     S.tab = el.dataset.tab; store.set('tab', S.tab);
     noteTab(S.tab);
