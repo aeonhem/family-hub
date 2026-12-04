@@ -879,3 +879,79 @@ def test_place_light_failures_do_not_break_the_upload(tmp_path):
     for fake in (BrokenLights(), None):  # lights failing, and lights not set up
         hub = _place_lights_hub(tmp_path, fake)
         run_client(hub, _place_lights_walk)
+
+
+# ---------- Erlina's focus marks ----------
+
+WED = date(2026, 10, 7)  # the faked today for the focus tests
+
+
+def focus_rejects(body, d=WED):
+    try:
+        server.focus_change(body, d)
+    except server.web.HTTPBadRequest:
+        return True
+    return False
+
+
+def test_focus_change_accepts_school_days(monkeypatch):
+    monkeypatch.setattr(server, "FOCUS_START", date(2026, 9, 1))
+    assert server.focus_change({"day": "2026-10-07", "focused": True}, WED) == ("2026-10-07", True)
+    assert server.focus_change({"day": "2026-10-05", "focused": False}, WED) == ("2026-10-05", False)
+    assert server.focus_change({"day": "2026-10-06", "focused": None}, WED) == ("2026-10-06", None)
+    assert server.focus_change({"day": "2026-10-06"}, WED) == ("2026-10-06", None)  # missing focused clears
+    assert server.focus_change({"day": "2026-09-30", "focused": True}, WED)[0] == "2026-09-30"  # exactly 7 days back
+
+
+def test_focus_change_rejects_bad_input(monkeypatch):
+    monkeypatch.setattr(server, "FOCUS_START", date(2026, 9, 1))
+    assert focus_rejects({})
+    assert focus_rejects({"day": "nope", "focused": True})
+    assert focus_rejects({"day": None, "focused": True})
+    assert focus_rejects({"day": "2026-10-07", "focused": "yes"})
+    assert focus_rejects({"day": "2026-10-07", "focused": 1})  # 1 is not a bool
+    assert focus_rejects({"day": "2026-10-07", "focused": 0})
+    assert focus_rejects({"day": "2026-10-03", "focused": True})  # Saturday
+    assert focus_rejects({"day": "2026-10-04", "focused": True})  # Sunday
+    assert focus_rejects({"day": "2026-10-08", "focused": True})  # tomorrow
+    assert focus_rejects({"day": "2026-09-29", "focused": True})  # 8 days back
+    assert not focus_rejects({"day": "2026-10-07", "focused": True})
+
+
+def test_focus_change_waits_for_the_start_day(monkeypatch):
+    monkeypatch.setattr(server, "FOCUS_START", date(2026, 10, 5))
+    assert focus_rejects({"day": "2026-10-02", "focused": True})  # a Friday before the start
+    assert server.focus_change({"day": "2026-10-05", "focused": True}, WED)[0] == "2026-10-05"
+    assert focus_rejects({"day": "2026-10-07", "focused": True}, date(2026, 10, 1))  # today before the start
+
+
+def test_focus_api_saves_and_lists_marks(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "FOCUS_START", date(2026, 9, 1))
+    monkeypatch.setattr(server, "today", lambda: WED)
+    hub = server.Hub(FakeCalendar([]), server.Store(tmp_path), "family", "https://x")
+    run_client(hub, lambda client: _focus_api(client, tmp_path))
+
+
+async def _focus_api(client, tmp_path):
+    assert (await client.post("/api/focus", json={"day": "2026-10-07", "focused": True})).status == 401
+    token = (await (await client.post("/api/login", json={"passcode": "family"})).json())["token"]
+    auth = {"Authorization": f"Bearer {token}"}
+    first = await (await client.get("/api/items", headers=auth)).json()
+    assert first["focus"] == {} and first["focus_start"] == "2026-09-01"
+    assert (await client.post("/api/focus", json={"day": "2026-10-07", "focused": True}, headers=auth)).status == 200
+    assert (await client.post("/api/focus", json={"day": "2026-10-06", "focused": False}, headers=auth)).status == 200
+    got = await (await client.get("/api/items", headers=auth)).json()
+    assert got["focus"] == {"2026-10-07": True, "2026-10-06": False}
+    assert server.Store(tmp_path).read("focus.json", {}) == got["focus"]
+    # Changing a day overwrites it; null clears it.
+    await client.post("/api/focus", json={"day": "2026-10-07", "focused": False}, headers=auth)
+    await client.post("/api/focus", json={"day": "2026-10-06", "focused": None}, headers=auth)
+    assert (await (await client.get("/api/items", headers=auth)).json())["focus"] == {"2026-10-07": False}
+    # Clearing a day that was never marked is fine.
+    assert (await client.post("/api/focus", json={"day": "2026-10-05", "focused": None}, headers=auth)).status == 200
+    # Bad requests are 400 and change nothing.
+    for body in ({"day": "2026-10-03", "focused": True}, {"day": "2026-10-08", "focused": True},
+                 {"day": "2026-09-29", "focused": True}, {"day": "x", "focused": True},
+                 {"day": "2026-10-07", "focused": "true"}):
+        assert (await client.post("/api/focus", json=body, headers=auth)).status == 400
+    assert (await (await client.get("/api/items", headers=auth)).json())["focus"] == {"2026-10-07": False}

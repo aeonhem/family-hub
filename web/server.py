@@ -64,6 +64,9 @@ WEATHER_LON = float(os.getenv("WEATHER_LON", "153.359"))
 WEATHER_EVERY = 60 * 60
 WEATHER_RETRY = 10 * 60  # after a failed fetch, keep showing the last weather this long before trying again
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
+# Erlina's IEP goal (2027): she marks each school day Focused or Not focused.
+FOCUS_START = date.fromisoformat(os.getenv("FOCUS_START", "2027-01-29"))  # first day of Year 11
+FOCUS_BACK_DAYS = 7  # she can fix a day she forgot, up to a week back
 
 
 # ---------- pure helpers (tested) ----------
@@ -76,6 +79,21 @@ def session_token(secret: bytes, passcode: str) -> str:
     """What the browser keeps after the passcode is typed once. Changing the
     passcode signs everyone out."""
     return b64url(hmac.new(secret, passcode.encode(), hashlib.sha256).digest())
+
+
+def focus_change(body: dict, d: date) -> tuple[str, bool | None]:
+    """(day, focused) from the web app. focused None clears the day. Only
+    school days (Mon-Fri) from FOCUS_START, up to a week back, never ahead."""
+    try:
+        day = date.fromisoformat(str(body.get("day", "")))
+    except ValueError:
+        raise web.HTTPBadRequest(text="day must be YYYY-MM-DD")
+    focused = body.get("focused")
+    if focused is not None and not isinstance(focused, bool):
+        raise web.HTTPBadRequest(text="focused must be true, false or null")
+    if day.weekday() > 4 or day < FOCUS_START or day > d or day < d - timedelta(days=FOCUS_BACK_DAYS):
+        raise web.HTTPBadRequest(text="Only school days from this week can be marked")
+    return day.isoformat(), focused
 
 
 def item_json(i: cs.Item) -> dict:
@@ -538,7 +556,9 @@ class Hub:
         d = today()
         week_start = d - timedelta(days=d.weekday())
         items = await gcal(self.cal.items, week_start - timedelta(days=14), d + timedelta(days=14))
-        return web.json_response({"today": d.isoformat(), "items": [item_json(i) for i in items]})
+        return web.json_response({"today": d.isoformat(), "items": [item_json(i) for i in items],
+                                  "focus": self.store.read("focus.json", {}),
+                                  "focus_start": FOCUS_START.isoformat()})
 
     async def weather(self, request: web.Request) -> web.Response:
         async with self.weather_lock:
@@ -565,6 +585,17 @@ class Hub:
         if item.kind != "chore":
             raise web.HTTPBadRequest(text="Not a chore")
         await gcal(self.cal.set_chore_done, item, bool(body.get("done")), name_or_none(body.get("by")) or "")
+        return web.json_response({"ok": True})
+
+    async def set_focus(self, request: web.Request) -> web.Response:
+        """Erlina's daily focus mark, kept on this server only (focus.json)."""
+        day, focused = focus_change(await request.json(), today())
+        focus = self.store.read("focus.json", {})
+        if focused is None:
+            focus.pop(day, None)
+        else:
+            focus[day] = focused
+        self.store.write("focus.json", focus)
         return web.json_response({"ok": True})
 
     async def add_chore(self, request: web.Request) -> web.Response:
@@ -846,6 +877,7 @@ def make_app(hub: Hub) -> web.Application:
     app.router.add_post("/api/chores", hub.add_chore)
     app.router.add_post("/api/chores/{id}/done", hub.toggle_chore)
     app.router.add_post("/api/dinner", hub.save_dinner)
+    app.router.add_post("/api/focus", hub.set_focus)
     app.router.add_post("/api/memos", hub.send_memo)
     app.router.add_get("/api/push/key", hub.vapid)
     app.router.add_post("/api/push/subscribe", hub.subscribe)
