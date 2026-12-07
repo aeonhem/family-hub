@@ -117,18 +117,19 @@ fun TodayScreen(s: HubState, vm: HubViewModel) {
             chores.forEach { ChoreRow(it, today, onToggle = { vm.toggleChore(it) }) }
         }
 
-        HubCard {
-            Text("Coming up", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            if (comingUp.isEmpty()) Text("Nothing on this week.", color = Hub.Muted, fontSize = 14.sp)
-            comingUp.forEach { e ->
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val whenText = when {
-                        e.date == today && !e.allDay -> e.start!!.toLocalTime().pretty()
-                        e.covers(today) -> "Today"
-                        else -> dayShort(e.date)
+        if (comingUp.isNotEmpty()) {
+            HubCard {
+                Text("Coming up", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                comingUp.forEach { e ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val whenText = when {
+                            e.date == today && !e.allDay -> e.start!!.toLocalTime().pretty()
+                            e.covers(today) -> "Today"
+                            else -> dayShort(e.date)
+                        }
+                        Text(whenText, Modifier.width(60.dp), color = Hub.TealText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(e.title, fontSize = 15.sp)
                     }
-                    Text(whenText, Modifier.width(60.dp), color = Hub.TealText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text(e.title, fontSize = 15.sp)
                 }
             }
         }

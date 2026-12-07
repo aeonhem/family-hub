@@ -93,7 +93,7 @@ const isEveryone = (w) => !w || ['everyone', 'all'].includes(w.toLowerCase());
 const S = {
   token: store.get('token'),
   me: store.get('me'),
-  tab: new URLSearchParams(location.search).get('tab') || store.get('tab') || 'today',
+  tab: 'today',
   today: null,
   items: [],
   focus: {}, // Erlina's school focus marks: {'2027-02-01': true, ...}
@@ -116,7 +116,6 @@ const S = {
   shopNote: '',
   shopUrgent: false, // add the next item to the Urgent section
 };
-if (!TABS.some((t) => t.id === S.tab)) S.tab = 'today';
 if (!THEMES.some((t) => t.id === S.theme)) S.theme = 'teal';
 
 function applyTheme() {
@@ -340,13 +339,13 @@ function todayTab() {
       ${chores.length ? chores.map((c) => choreRow(c)).join('') : '<div class="empty">Nothing to do today.</div>'}
     </section>
 
-    <section class="card">
+    ${comingUp.length ? `<section class="card">
       <div class="card-title">Coming up</div>
-      ${comingUp.length ? comingUp.map((e) => {
+      ${comingUp.map((e) => {
         const when = e.day === today && e.time ? pretty(e.time) : covers(e, today) ? 'Today' : D.short(e.day);
         return `<div class="upcoming"><span class="when">${when}</span><span>${esc(e.title)}</span></div>`;
-      }).join('') : '<div class="empty">Nothing on this week.</div>'}
-    </section>
+      }).join('')}
+    </section>` : ''}
 
     ${memo ? `<div class="memo-banner">${svg('memos')}<div class="body">
       <span class="meta">Latest memo · ${esc(memoMeta(memo))}</span><span class="text">${esc(memo.title)}</span>
@@ -685,6 +684,13 @@ function navTabs() {
   return navOrder;
 }
 
+function startTab() {
+  const q = new URLSearchParams(location.search).get('tab');
+  if (q && TABS.some((t) => t.id === q)) return q;
+  if (!S.me) return TABS[0].id;
+  return (navTabs()[0] || TABS[0]).id;
+}
+
 function noteTab(id) {
   store.set(recentKey(), [id, ...recentTabs().filter((x) => x !== id)].slice(0, RECENT_KEEP).join(','));
 }
@@ -703,7 +709,7 @@ const actions = {
   },
 
   tab(el) {
-    S.tab = el.dataset.tab; store.set('tab', S.tab);
+    S.tab = el.dataset.tab;
     noteTab(S.tab);
     history.replaceState(null, '', '/');
     render(); window.scrollTo(0, 0);
@@ -757,8 +763,17 @@ const actions = {
   'light-scene'(el) {
     setLight(el.dataset.id, { scene: el.dataset.value }, { mode: 'scene', scene: el.dataset.value });
   },
-  me(el) { S.me = el.dataset.name; store.set('me', S.me); render(); refresh(); loadWeather(); syncPush(); },
-  'switch-me'() { S.me = null; store.set('me', null); render(); },
+  me(el) {
+    S.me = el.dataset.name; store.set('me', S.me);
+    S.tab = startTab();
+    render(); refresh(); loadWeather(); loadLights(); loadShopping(); syncPush();
+  },
+  'switch-me'() {
+    S.me = null; store.set('me', null);
+    navOrder = null; navFor = null;
+    history.replaceState(null, '', '/');
+    render();
+  },
 
   chore(el) {
     const c = S.items.find((i) => i.id === el.dataset.id);
@@ -880,7 +895,7 @@ document.addEventListener('submit', async (ev) => {
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.error || 'Could not sign in');
     S.token = data.token; store.set('token', S.token); S.loginError = '';
-    render(); refresh(); loadWeather(); syncPush();
+    render(); refresh(); loadWeather(); loadLights(); loadShopping(); syncPush();
   } catch (e) {
     S.loginError = e.message; render();
   }
@@ -962,12 +977,14 @@ function b64ToBytes(s) {
 
 // ---------- start ----------
 
+S.tab = startTab();
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', (ev) => {
     if (ev.data && ev.data.open) {
       const tab = new URL(ev.data.open, location.href).searchParams.get('tab');
-      if (tab) { S.tab = tab; store.set('tab', tab); }
+      if (tab && TABS.some((t) => t.id === tab)) { S.tab = tab; render(); loadLights(); loadShopping(); }
     }
     refresh();
   });
