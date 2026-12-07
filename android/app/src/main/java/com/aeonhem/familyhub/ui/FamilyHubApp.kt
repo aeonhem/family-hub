@@ -133,7 +133,6 @@ private fun TabButton(t: Tab, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun MainScaffold(vm: HubViewModel, s: HubState) {
-    var tab by rememberSaveable { mutableStateOf(Tab.TODAY) }
     val parent = s.me == "Julian" || s.me == "Sally"
     val tabs = Tab.entries.filter { parent || !it.parentsOnly }
     // Each person's 3 most recent tabs go first. The order is worked out once
@@ -145,7 +144,8 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
             .mapNotNull { n -> Tab.entries.firstOrNull { it.name == n } }
         RecentTabs.order(tabs, recent)
     }
-    if (tab !in tabs) tab = Tab.TODAY
+    var tab by rememberSaveable(s.me) { mutableStateOf(RecentTabs.start(ordered, Tab.TODAY)) }
+    if (tab !in tabs) tab = RecentTabs.start(ordered, Tab.TODAY)
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     if (settingsOpen) SettingsDialog(vm, onDismiss = { settingsOpen = false })
     val snackbar = remember { SnackbarHostState() }

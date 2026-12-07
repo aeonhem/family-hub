@@ -23,4 +23,25 @@ class RecentTabsTest {
         assertEquals(listOf("chores", "map", "lights"), RecentTabs.used(listOf("map", "lights", "dinner"), "chores"))
         assertEquals(listOf("lights", "map", "dinner"), RecentTabs.used(listOf("map", "lights", "dinner"), "lights"))
     }
+
+    @Test fun startReturnsFirstItemOfNonEmptyList() = assertEquals(
+        "lights",
+        RecentTabs.start(listOf("lights", "dinner", "today"), "today"),
+    )
+
+    @Test fun startReturnsFallbackWhenEmpty() = assertEquals(
+        "today",
+        RecentTabs.start(emptyList(), "today"),
+    )
+
+    @Test fun startUsesMostRecentTabFromOrder() = assertEquals(
+        "lights",
+        RecentTabs.start(RecentTabs.order(all, listOf("lights", "dinner")), "today"),
+    )
+
+    @Test fun startFallsBackToNormalFirstTabForUnknownOrFilteredRecent() {
+        assertEquals("today", RecentTabs.start(RecentTabs.order(all, listOf("gone")), "today"))
+        val childTabs = listOf("today", "dinner", "chores", "memos")
+        assertEquals("today", RecentTabs.start(RecentTabs.order(childTabs, listOf("lights", "map")), "today"))
+    }
 }

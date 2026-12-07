@@ -10,6 +10,9 @@ object RecentTabs {
         return front + all.filter { it !in front }
     }
 
+    /** The tab the app opens on: the left-most one in [ordered], or [fallback] if empty. */
+    fun <T> start(ordered: List<T>, fallback: T): T = ordered.firstOrNull() ?: fallback
+
     /** [recent] after [used] was tapped: [used] first, no repeats, at most [KEEP]. */
     fun <T> used(recent: List<T>, used: T): List<T> = (listOf(used) + recent.filter { it != used }).take(KEEP)
 
