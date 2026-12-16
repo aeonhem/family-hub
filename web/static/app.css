@@ -98,16 +98,13 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
   background: var(--card);
   display: flex;
   gap: 4px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
   padding: 10px 8px calc(10px + env(safe-area-inset-bottom));
   box-shadow: 0 -1px 3px rgba(28, 35, 33, 0.08);
   z-index: 5;
 }
-.nav::-webkit-scrollbar { display: none; }
 .nav button {
-  flex: 0 0 92px;
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -118,7 +115,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
   font-weight: 700;
 }
 .nav .pill-ind {
-  width: 72px; height: 44px;
+  width: min(72px, 100%); height: 44px;
   border-radius: 22px;
   display: grid; place-items: center;
   transition: background-color 0.15s;
@@ -126,6 +123,15 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .nav button[aria-current="page"] { color: var(--teal-text); }
 .nav button[aria-current="page"] .pill-ind { background: var(--teal-soft); color: var(--teal); }
 .nav svg { width: 30px; height: 30px; fill: currentColor; }
+@media (max-width: 400px) {
+  .nav { gap: 2px; padding-left: 4px; padding-right: 4px; }
+  .nav button { font-size: 12px; gap: 2px; }
+  .nav svg { width: 24px; height: 24px; }
+}
+@media (max-width: 360px) {
+  .nav { gap: 0; padding-left: 2px; padding-right: 2px; }
+  .nav button { font-size: 11px; }
+}
 
 /* ---------- Cards ---------- */
 
@@ -288,7 +294,8 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
   font-size: 15px;
   font-weight: 700;
 }
-.link { color: var(--teal-text); font-weight: 700; text-decoration: underline; }
+.link { color: var(--teal-text); font-weight: 700; text-decoration: underline; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 0 8px; margin: -13px 0; }
+.who-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 
 /* ---------- Text fields (Material outlined) ---------- */
 
