@@ -33,7 +33,7 @@ const svg = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${IC
 
 const TABS = [
   { id: 'today', label: 'Today', heading: 'Today', icon: 'today' },
-  { id: 'dinner', label: 'Dinner', heading: 'Dinner this week', icon: 'dinner' },
+  { id: 'dinner', label: 'Dinner', heading: 'Dinner, next 7 days', icon: 'dinner' },
   { id: 'chores', label: 'Chores', heading: 'Chores', icon: 'chores' },
   { id: 'memos', label: 'Memos', heading: 'Memos', icon: 'memos' },
   { id: 'shopping', label: 'Shopping', heading: 'Shopping', icon: 'shopping' },
