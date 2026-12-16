@@ -33,7 +33,7 @@ const svg = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${IC
 
 const TABS = [
   { id: 'today', label: 'Today', heading: 'Today', icon: 'today' },
-  { id: 'dinner', label: 'Dinner', heading: 'Dinner this week', icon: 'dinner' },
+  { id: 'dinner', label: 'Dinner', heading: 'Dinner, next 7 days', icon: 'dinner' },
   { id: 'chores', label: 'Chores', heading: 'Chores', icon: 'chores' },
   { id: 'memos', label: 'Memos', heading: 'Memos', icon: 'memos' },
   { id: 'shopping', label: 'Shopping', heading: 'Shopping', icon: 'shopping' },
@@ -146,9 +146,11 @@ async function api(path, body) {
 }
 
 let refreshing = null;
+let lastRefresh = 0;
 async function refresh() {
   if (!S.token || !S.me) return;
   if (refreshing) return refreshing;
+  lastRefresh = Date.now();
   refreshing = api('/api/items')
     .then((d) => {
       S.today = d.today; S.items = d.items; S.focus = d.focus || {}; S.focusStart = d.focus_start || null;
@@ -326,7 +328,6 @@ function todayTab() {
   return `<div class="stack">
     ${weatherCard()}
     ${focusCard()}
-    ${pushBanner()}
     <button class="dinner-hero" data-action="dinner" data-day="${today}">
       <span class="label">${svg('dinner')}Dinner tonight${dinner && dinner.time ? ` · ${pretty(dinner.time)}` : ''}</span>
       <span class="meal">${dinner ? esc(dinner.title) : 'Not planned yet'}</span>
@@ -338,6 +339,8 @@ function todayTab() {
       <div class="progress"><div data-pct="${chores.length ? (100 * done) / chores.length : 0}"></div></div>
       ${chores.length ? chores.map((c) => choreRow(c)).join('') : '<div class="empty">Nothing to do today.</div>'}
     </section>
+
+    ${pushBanner()}
 
     ${comingUp.length ? `<section class="card">
       <div class="card-title">Coming up</div>
@@ -411,8 +414,7 @@ function weatherCard() {
 
 function dinnerTab() {
   const today = S.today;
-  const mon = D.monday(today);
-  const week = [0, 1, 2, 3, 4, 5, 6].map((n) => D.add(mon, n));
+  const week = [0, 1, 2, 3, 4, 5, 6].map((n) => D.add(today, n));
   return `<div class="stack tight">${week.map((day) => {
     const d = dinnerOn(day);
     const detail = [d && d.cook, d && d.time && pretty(d.time), day === today ? 'tonight' : null].filter(Boolean);
@@ -447,7 +449,7 @@ function choresTab() {
 
   return `<div class="stack">
     <section class="card">
-      <div class="card-head"><span class="card-title">Erlina's week</span><span class="small-muted">${ticked} ticked</span></div>
+      <div class="card-head"><span class="card-title">Erlina's week</span><span class="small-muted">${ticked} ticked this week</span></div>
       <div class="week">${week.map((d) => {
         const dayChores = erlina.filter((c) => c.day === d);
         const cls = !dayChores.length || d > today ? '' : dayChores.every((c) => c.done) ? 'all' : 'some';
@@ -617,6 +619,8 @@ function dialogHtml() {
     return `<div class="scrim" data-action="close-dialog"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
       <h2 id="dlg-title">Settings</h2>
       <div class="body">
+        <div class="field-label">Person</div>
+        <div class="who-row"><span>Using Family Hub as ${esc(S.me)}</span><button class="btn-text" data-action="switch-me">Change person</button></div>
         <div class="field-label">Theme</div>
         <div role="radiogroup" aria-label="Theme">${THEMES.map((t) => `
           <button class="theme-row" role="radio" aria-checked="${S.theme === t.id}" data-action="theme" data-value="${t.id}">
@@ -714,6 +718,7 @@ const actions = {
     history.replaceState(null, '', '/');
     render(); window.scrollTo(0, 0);
     loadLights(); loadShopping();
+    if (!S.dialog && Date.now() - lastRefresh > 5000) refresh();
   },
 
   'shop-add'() {
@@ -785,7 +790,7 @@ const actions = {
     let okText = null;
     if (c.done) {
       const todays = choresFor((i) => covers(i, S.today) && (i.for || '').toLowerCase() === S.me.toLowerCase());
-      if (todays.some((i) => i.id === c.id)) okText = `Nice! ${todays.filter((i) => i.done).length} of ${todays.length} done`;
+      if (todays.some((i) => i.id === c.id)) okText = `Nice! ${todays.filter((i) => i.done).length} of ${todays.length} done today`;
     }
     write(`/api/chores/${encodeURIComponent(c.id)}/done`, { done: c.done, by: S.me }, okText);
   },
@@ -832,6 +837,7 @@ const actions = {
   },
 
   'push-on'() { enablePush(); },
+  'push-later'() { store.set(PUSH_HIDE_KEY, String(Date.now())); render(); },
 
   settings() { S.dialog = { type: 'settings' }; render(); },
   theme(el) { S.theme = el.dataset.value; store.set('theme', S.theme); applyTheme(); render(); },
@@ -917,18 +923,27 @@ function snack(text) {
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
+const PUSH_HIDE_KEY = 'pushHiddenAt';
+const PUSH_HIDE_MS = 30 * 24 * 60 * 60 * 1000;
+function pushHidden() {
+  const t = Number(store.get(PUSH_HIDE_KEY));
+  return t > 0 && Date.now() - t < PUSH_HIDE_MS;
+}
+
 function pushBanner() {
+  if (pushHidden()) return '';
   if (S.push === 'install') {
     return `<div class="memo-banner">${svg('memos')}<div class="body">
       <span class="meta">Get memo alerts</span>
       <span>Tap the Share button, then <b>Add to Home Screen</b>. Open Family Hub from there to turn on alerts.</span>
+      <div class="actions"><button class="btn round" data-action="push-later">Not now</button></div>
     </div></div>`;
   }
   if (S.push === 'ask') {
     return `<div class="memo-banner">${svg('memos')}<div class="body">
       <span class="meta">Memo alerts are off</span>
       <span>Get a notification when someone sends you a memo, and a summary at 7am.</span>
-      <div class="actions"><button class="btn round" data-action="push-on">Turn on alerts</button></div>
+      <div class="actions"><button class="btn round" data-action="push-on">Turn on alerts</button><button class="btn round" data-action="push-later">Not now</button></div>
     </div></div>`;
   }
   return '';
