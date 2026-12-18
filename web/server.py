@@ -38,6 +38,7 @@ import lights  # noqa: E402
 import location  # noqa: E402
 import school_mail  # noqa: E402
 import shopping  # noqa: E402
+import voice  # noqa: E402
 
 load_dotenv(HERE / ".env")  # local runs; on the server systemd passes /etc/familyhub-web.env
 load_dotenv(BOT_DIR / ".env")  # calendar id, timezone and token file, shared with the bot
@@ -388,13 +389,21 @@ def today() -> date:
     return datetime.now(TZ).date()
 
 
+# The only calls the voice worker's token may make besides /api/voice/next and /reply.
+VOICE_WORKER_CALLS = {("GET", "/api/items"), ("GET", "/api/weather"), ("POST", "/api/dinner"),
+                      ("POST", "/api/chores"), ("POST", "/api/memos")}
+
+
 class Hub:
     def __init__(self, cal: cs.FamilyCalendar, store: Store, passcode: str, contact: str,
                  mailbox: school_mail.Mailbox | None = None, parent_passcode: str = "",
                  phones_sender: fcm.Sender | None = None, home_lights: lights.Lights | None = None,
                  home_shopping: shopping.Shopping | None = None,
-                 locations: location.Locations | None = None):
+                 locations: location.Locations | None = None, voice_token: str = ""):
         self.cal = cal
+        # Sally's voice assistant: the laptop worker polls with its own token.
+        self.voice_token = voice_token
+        self.voice = voice.VoiceQueue(today)
         self.store = store
         self.passcode = passcode
         self.token = session_token(store.secret(), passcode)
@@ -434,7 +443,8 @@ class Hub:
         if request.path.startswith("/api/") and request.path not in ("/api/login", "/api/school/login", "/api/owntracks"):
             given = request.headers.get("Authorization", "").removeprefix("Bearer ")
             # The Android app is only on the parents' phones, so it uses their passcode.
-            parents_only = request.path.startswith(("/api/school", "/api/phone"))
+            parents_only = request.path.startswith(("/api/school", "/api/phone", "/api/voice/status/")) \
+                or request.path in ("/api/voice/ask", "/api/voice/stop")
             # The lights and shopping list are for everyone: Erlina's web app and the parents' Android app.
             need = [self.parent_token] if parents_only else [self.token]
             # Only the Android app shares a position for now (Julian and Sally), so
@@ -443,6 +453,13 @@ class Hub:
                 need = [self.parent_token]
             if request.path.startswith(("/api/lights", "/api/shopping")) or request.path == "/api/locations":
                 need = [self.token, self.parent_token]
+            # The laptop worker: its own token, for the voice queue and a few read/add calls only.
+            if request.path in ("/api/voice/next", "/api/voice/reply"):
+                if not self.voice_token:
+                    return web.json_response({"error": "Voice assistant worker is not configured"}, status=503)
+                need = [self.voice_token]
+            elif self.voice_token and (request.method, request.path) in VOICE_WORKER_CALLS:
+                need = need + [self.voice_token]
             if not any(n and hmac.compare_digest(given.encode(), n.encode()) for n in need):
                 raise web.HTTPUnauthorized(text="Passcode needed")
         return await handler(request)
@@ -630,6 +647,45 @@ class Hub:
             raise web.HTTPBadRequest(text="Memo is empty")
         to = body.get("to") if body.get("to") in FAMILY else "Everyone"
         await gcal(self.cal.send_memo, text, name_or_none(body.get("from")) or "Someone", to)
+        return web.json_response({"ok": True})
+
+    # --- voice assistant ---
+
+    async def _json_body(self, request: web.Request) -> dict:
+        try:
+            body = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest(text="Bad JSON")
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest(text="Bad JSON")
+        return body
+
+    async def voice_ask(self, request: web.Request) -> web.Response:
+        body = await self._json_body(request)
+        try:
+            job = self.voice.ask(body.get("text"), body.get("person"))
+        except voice.VoiceError as e:
+            return web.json_response({"error": e.message}, status=e.status)
+        return web.json_response({"id": job["id"], "status": "pending"})
+
+    async def voice_status(self, request: web.Request) -> web.Response:
+        found = self.voice.status(request.match_info["id"])
+        if not found:
+            return web.json_response({"error": "Unknown request"}, status=404)
+        return web.json_response(found)
+
+    async def voice_stop(self, request: web.Request) -> web.Response:
+        return web.json_response({"ok": True, "stop_seq": self.voice.stop()})
+
+    async def voice_next(self, request: web.Request) -> web.Response:
+        return web.json_response(self.voice.next())
+
+    async def voice_reply(self, request: web.Request) -> web.Response:
+        body = await self._json_body(request)
+        if body.get("status") not in ("done", "error"):
+            raise web.HTTPBadRequest(text="Bad status")
+        if not self.voice.reply(body.get("id"), body["status"], body.get("reply"), body.get("action_summary")):
+            return web.json_response({"error": "Unknown request"}, status=404)
         return web.json_response({"ok": True})
 
     # --- push ---
@@ -896,6 +952,11 @@ def make_app(hub: Hub) -> web.Application:
     app.router.add_post("/api/location", hub.location_share)
     app.router.add_get("/api/locations", hub.locations_list)
     app.router.add_post("/api/owntracks", hub.owntracks)
+    app.router.add_post("/api/voice/ask", hub.voice_ask)
+    app.router.add_get("/api/voice/status/{id}", hub.voice_status)
+    app.router.add_post("/api/voice/stop", hub.voice_stop)
+    app.router.add_get("/api/voice/next", hub.voice_next)
+    app.router.add_post("/api/voice/reply", hub.voice_reply)
 
     async def index(request):
         return web.FileResponse(STATIC / "index.html")
@@ -952,7 +1013,7 @@ def main() -> None:
     host = os.getenv("WEB_HOST", "localhost")
     hub = Hub(_calendar(), Store(STATE_DIR), passcode, os.getenv("WEB_CONTACT") or f"https://{host}",
               _mailbox(), os.getenv("PARENT_PASSCODE", "").strip(), _phones_sender(), _home_lights(),
-              _home_shopping())
+              _home_shopping(), voice_token=os.getenv("VOICE_WORKER_TOKEN", "").strip())
     web.run_app(make_app(hub), host=os.getenv("WEB_BIND", "127.0.0.1"), port=int(os.getenv("WEB_PORT", "8080")))
 
 

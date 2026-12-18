@@ -196,6 +196,7 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
                             )
                         }
                     }
+                    if (parent) VoiceButton(s.me ?: "")
                     IconButton(onClick = { settingsOpen = true }) {
                         Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = Hub.Muted)
                     }
