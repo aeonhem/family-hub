@@ -103,6 +103,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Live Fish Realtime voice bridge on home Wi-Fi.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Memo push from the family server. Free, and wakes an idle phone.
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
