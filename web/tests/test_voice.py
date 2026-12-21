@@ -55,12 +55,13 @@ def test_auth_separation(tmp_path):
         reply = {"id": job_id, "status": "done", "reply": "Pasta"}
         assert (await client.post("/api/voice/reply", json=reply, headers=worker)).status == 200
         for method, path in [("GET", "/api/items"), ("GET", "/api/weather"), ("POST", "/api/dinner"),
-                             ("POST", "/api/chores"), ("POST", "/api/memos")]:
+                             ("POST", "/api/chores"), ("POST", "/api/memos"), ("POST", "/api/shopping"),
+                             ("POST", "/api/lights/goodnight")]:
             resp = await client.request(method, path, headers=worker, json={} if method == "POST" else None)
             assert resp.status != 401, path
         for method, path in [("GET", "/api/school"), ("POST", "/api/phone/register"),
                              ("POST", "/api/location"), ("GET", "/api/locations"),
-                             ("GET", "/api/lights"), ("GET", "/api/shopping"), ("POST", "/api/shopping"),
+                             ("GET", "/api/lights"), ("GET", "/api/shopping"),
                              ("POST", "/api/focus"), ("GET", "/api/push/key"),
                              ("POST", "/api/chores/abc/done"),
                              ("POST", "/api/voice/ask"), ("POST", "/api/voice/stop"),

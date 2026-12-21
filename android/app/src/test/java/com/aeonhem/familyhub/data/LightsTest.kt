@@ -27,4 +27,21 @@ class LightsTest {
         )
         assertEquals(listOf(LightScene("night", "Night"), LightScene("ocean", "Ocean")), list.scenes)
     }
+
+    @Test
+    fun parsesTheGoodnightReply() {
+        // The shape LightsClient.goodnight gets from POST /api/lights/goodnight.
+        val json = JSONObject(
+            """{"turned_off": ["Kitchen"], "fading": ["Bedroom lamp"],
+                "failed": [{"name": "Shower", "reason": "offline"}], "fade": true}""",
+        )
+        assertEquals(
+            GoodnightResult(listOf("Kitchen"), listOf("Bedroom lamp"), listOf(GoodnightFailed("Shower", "offline")), true),
+            LightsClient.parseGoodnight(json),
+        )
+        assertEquals(
+            GoodnightResult(emptyList(), emptyList(), emptyList(), false),
+            LightsClient.parseGoodnight(JSONObject("""{"turned_off": [], "fading": [], "failed": [], "fade": false}""")),
+        )
+    }
 }

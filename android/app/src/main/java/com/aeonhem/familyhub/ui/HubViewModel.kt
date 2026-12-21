@@ -10,7 +10,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aeonhem.familyhub.data.CalendarInfo
 import com.aeonhem.familyhub.data.CalendarRepository
+import com.aeonhem.familyhub.data.DinnerFavouritesClient
 import com.aeonhem.familyhub.data.Item
+import com.aeonhem.familyhub.data.NeedsPasscode
+import com.aeonhem.familyhub.data.ShoppingClient
 import com.aeonhem.familyhub.data.Weather
 import com.aeonhem.familyhub.data.WeatherSource
 import com.aeonhem.familyhub.notify.MemoJobs
@@ -40,6 +43,9 @@ data class HubState(
     val error: String? = null,
     val weather: Weather? = null,
     val weatherFailed: Boolean = false,
+    val favourites: List<String> = emptyList(),
+    val favouriteIngredients: Map<String, List<String>> = emptyMap(),
+    val message: String? = null, // a short status for the snackbar, e.g. "Added 5 ingredients for Tacos to Shopping"
 )
 
 private const val WEATHER_EVERY = 60 * 60 * 1000L // Julian asked for hourly
@@ -149,7 +155,54 @@ class HubViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(calendar = null) }
     }
 
+    private val schoolToken: String? get() = prefs.getString("schoolToken", null)
+
+    /** Dinner favourites need the parents' token; without it the section just stays hidden. */
+    private fun loadFavourites() {
+        val t = schoolToken ?: return _state.update { it.copy(favourites = emptyList(), favouriteIngredients = emptyMap()) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { DinnerFavouritesClient().list(t) } }
+            result.onSuccess { f ->
+                _state.update { it.copy(favourites = f.favourites, favouriteIngredients = f.ingredients) }
+            }.onFailure { e ->
+                if (e is NeedsPasscode) prefs.edit().remove("schoolToken").apply()
+            }
+        }
+    }
+
+    fun saveFavourite(meal: String) {
+        val t = schoolToken ?: return _state.update { it.copy(message = "Enter the parents' passcode on the Lights tab to save favourites.") }
+        val name = meal.trim()
+        if (name.isEmpty()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { DinnerFavouritesClient().add(t, name) } }
+            result.onSuccess { f ->
+                _state.update { it.copy(favourites = f.favourites, favouriteIngredients = f.ingredients, message = "Saved $name as a favourite") }
+            }.onFailure { e ->
+                if (e is NeedsPasscode) prefs.edit().remove("schoolToken").apply()
+                _state.update { it.copy(message = e.message ?: "Couldn't save the favourite") }
+            }
+        }
+    }
+
+    fun addIngredientsToShopping(meal: String, items: List<String>) {
+        val t = schoolToken ?: return _state.update { it.copy(message = "Enter the parents' passcode on the Lights tab to use the shopping list.") }
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { val client = ShoppingClient(); items.forEach { client.add(t, it) } }
+            }
+            result.onSuccess {
+                _state.update { it.copy(message = "Added ${items.size} ingredients for $meal to Shopping") }
+            }.onFailure { e ->
+                if (e is NeedsPasscode) prefs.edit().remove("schoolToken").apply()
+                _state.update { it.copy(message = e.message ?: "Couldn't add the ingredients to Shopping") }
+            }
+        }
+    }
+
     fun refresh() {
+        loadFavourites()
         val cal = _state.value.calendar ?: return
         // Chores can be on both: old ones stay on Family until they are moved.
         val ids = listOfNotNull(cal.id, _state.value.choresCalendar?.id?.takeIf { it != cal.id })
@@ -202,6 +255,8 @@ class HubViewModel(app: Application) : AndroidViewModel(app) {
     fun sendMemo(body: String, to: String) = write { repo.sendMemo(it, body, _state.value.me, to) }
 
     fun clearError() = _state.update { it.copy(error = null) }
+
+    fun clearMessage() = _state.update { it.copy(message = null) }
 
     override fun onCleared() {
         if (observing) getApplication<Application>().contentResolver.unregisterContentObserver(observer)

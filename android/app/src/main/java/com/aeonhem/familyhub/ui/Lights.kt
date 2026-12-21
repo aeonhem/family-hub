@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.aeonhem.familyhub.data.GoodnightResult
 import com.aeonhem.familyhub.data.Light
 import com.aeonhem.familyhub.data.LightScene
 import com.aeonhem.familyhub.data.LightsClient
@@ -80,6 +81,8 @@ data class LightsState(
     val lights: List<Light> = emptyList(),
     val scenes: List<LightScene> = emptyList(),
     val error: String? = null,
+    val goodnightBusy: Boolean = false,
+    val goodnightMsg: String? = null,
 )
 
 /**
@@ -131,6 +134,26 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
     fun setScene(light: Light, scene: LightScene) =
         send(light.copy(mode = "scene", scene = scene.id)) { client.setScene(it, light.id, scene.id) }
 
+    /** Switches off the bedroom, shower and kitchen lights; with [fade], dimmable ones step down over 30 seconds first. */
+    fun goodnight(fade: Boolean) {
+        val t = token ?: return
+        if (_state.value.goodnightBusy) return
+        viewModelScope.launch {
+            _state.update { it.copy(goodnightBusy = true, goodnightMsg = null) }
+            val result = withContext(Dispatchers.IO) { runCatching { client.goodnight(t, fade) } }
+            result.onSuccess { r ->
+                _state.update { it.copy(goodnightBusy = false, goodnightMsg = goodnightMessage(r)) }
+                refresh()
+            }.onFailure { e ->
+                if (e is NeedsPasscode) prefs.edit().remove("schoolToken").apply()
+                _state.update {
+                    it.copy(goodnightBusy = false, linked = token != null,
+                        goodnightMsg = "Goodnight failed: ${e.message ?: "couldn't reach the lights"}")
+                }
+            }
+        }
+    }
+
     /** Shows [changed] straight away; the server call follows, and a failure reloads the real state. */
     private fun send(changed: Light, call: (String) -> Unit) {
         val t = token ?: return
@@ -147,6 +170,21 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
+/** One short line for the Goodnight result: what went off, what is fading, and any light that failed. */
+fun goodnightMessage(r: GoodnightResult): String {
+    val parts = mutableListOf<String>()
+    if (r.turnedOff.isNotEmpty()) parts += "Turned off: ${r.turnedOff.joinToString(", ")}."
+    if (r.fading.isNotEmpty()) parts += "Fading out over 30 seconds: ${r.fading.joinToString(", ")}."
+    if (r.failed.isNotEmpty()) {
+        parts += "Couldn't switch off: " + r.failed.joinToString(", ") { f ->
+            if (f.reason.isBlank()) f.name else "${f.name} (${f.reason})"
+        } + "."
+    }
+    if (r.turnedOff.isEmpty() && r.fading.isEmpty() && r.failed.isEmpty()) parts += "No bedroom, shower or kitchen lights found."
+    return parts.joinToString(" ")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LightsScreen(vm: LightsViewModel = viewModel()) {
     val s by vm.state.collectAsStateWithLifecycle()
@@ -162,6 +200,11 @@ fun LightsScreen(vm: LightsViewModel = viewModel()) {
                 s.error, s.loading, vm::link)
             return@Column
         }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { vm.goodnight(false) }, enabled = !s.goodnightBusy) { Text("Goodnight") }
+            Button(onClick = { vm.goodnight(true) }, enabled = !s.goodnightBusy) { Text("Goodnight (30s fade)") }
+        }
+        s.goodnightMsg?.let { Text(it, color = Hub.Muted, fontSize = 13.sp) }
         s.error?.let { Text(it, color = Hub.MemoInk, fontSize = 13.sp) }
         if (s.lights.isEmpty() && !s.loading && s.error == null) {
             Text("No lights yet. Add them in the Smart Life app, then come back here.", color = Hub.Muted, fontSize = 14.sp)

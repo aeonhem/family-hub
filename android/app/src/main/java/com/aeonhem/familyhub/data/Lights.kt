@@ -27,6 +27,17 @@ data class LightScene(val id: String, val label: String)
 
 class LightsList(val lights: List<Light>, val scenes: List<LightScene>)
 
+/** A light that Goodnight could not switch off, and why. */
+data class GoodnightFailed(val name: String, val reason: String)
+
+/** What Goodnight did: [turnedOff] now, [fading] to off over 30 seconds, and any [failed]. */
+data class GoodnightResult(
+    val turnedOff: List<String>,
+    val fading: List<String>,
+    val failed: List<GoodnightFailed>,
+    val fade: Boolean,
+)
+
 /** The Smart Life lights, switched through the family server. Uses the parents' token. Call off the main thread. */
 class LightsClient(private val base: String = FAMILY_SERVER) {
 
@@ -42,6 +53,9 @@ class LightsClient(private val base: String = FAMILY_SERVER) {
     fun setTemp(token: String, id: String, temp: Int) = change(token, id, JSONObject().put("temp", temp.coerceIn(0, 100)))
 
     fun setScene(token: String, id: String, scene: String) = change(token, id, JSONObject().put("scene", scene))
+
+    fun goodnight(token: String, fade: Boolean): GoodnightResult =
+        parseGoodnight(JSONObject(call("POST", "/api/lights/goodnight", token, JSONObject().put("fade", fade))))
 
     private fun change(token: String, id: String, body: JSONObject) {
         call("POST", "/api/lights/$id", token, body)
@@ -76,6 +90,15 @@ class LightsClient(private val base: String = FAMILY_SERVER) {
                 sc!!.getJSONObject(i).let { LightScene(it.getString("id"), it.getString("label")) }
             }
             return LightsList(lights, scenes)
+        }
+
+        fun parseGoodnight(json: JSONObject): GoodnightResult {
+            fun names(key: String) = json.optJSONArray(key).let { a -> (0 until (a?.length() ?: 0)).map { a!!.getString(it) } }
+            val bad = json.optJSONArray("failed")
+            val failed = (0 until (bad?.length() ?: 0)).map { i ->
+                bad!!.getJSONObject(i).let { GoodnightFailed(it.optString("name", "Light"), it.optString("reason", "")) }
+            }
+            return GoodnightResult(names("turned_off"), names("fading"), failed, json.optBoolean("fade"))
         }
 
         private fun JSONObject.intOrNull(key: String) = if (isNull(key)) null else getInt(key)

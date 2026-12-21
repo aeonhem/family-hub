@@ -152,6 +152,9 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
     LaunchedEffect(s.error) {
         s.error?.let { snackbar.showSnackbar(it); vm.clearError() }
     }
+    LaunchedEffect(s.message) {
+        s.message?.let { snackbar.showSnackbar(it); vm.clearMessage() }
+    }
     Scaffold(
         containerColor = Hub.Ground,
         snackbarHost = { SnackbarHost(snackbar) },

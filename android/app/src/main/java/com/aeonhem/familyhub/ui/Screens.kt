@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -148,7 +149,7 @@ fun TodayScreen(s: HubState, vm: HubViewModel) {
         }
     }
 
-    if (editing) DinnerDialog(today, dinner, onDismiss = { editing = false }) { date, time, meal, cook ->
+    if (editing) DinnerDialog(today, dinner, s, vm, onDismiss = { editing = false }) { date, time, meal, cook ->
         vm.saveDinner(dinner, date, time, meal, cook); editing = false
     }
 }
@@ -182,6 +183,7 @@ private fun WeatherCard(w: Weather?, failed: Boolean) {
 
 // ---------- Dinner ----------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DinnerScreen(s: HubState, vm: HubViewModel) {
     val today = LocalDate.now()
@@ -189,6 +191,24 @@ fun DinnerScreen(s: HubState, vm: HubViewModel) {
     var editingDay by remember { mutableStateOf<LocalDate?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (s.favourites.isNotEmpty()) {
+            val tomorrow = today.plusDays(1)
+            val tomorrowDinner = s.items.firstOrNull { it.kind == Kind.DINNER && it.date == tomorrow }
+            Text("Favourites · tap to set tomorrow's dinner", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Hub.Muted)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                s.favourites.forEach { meal ->
+                    AssistChip(
+                        onClick = {
+                            vm.saveDinner(
+                                tomorrowDinner, tomorrow,
+                                tomorrowDinner?.start?.toLocalTime() ?: DEFAULT_DINNER_TIME, meal, tomorrowDinner?.cook,
+                            )
+                        },
+                        label = { Text(meal) },
+                    )
+                }
+            }
+        }
         week.forEach { day ->
             val dinner = s.items.firstOrNull { it.kind == Kind.DINNER && it.date == day }
             Row(
@@ -217,7 +237,7 @@ fun DinnerScreen(s: HubState, vm: HubViewModel) {
 
     editingDay?.let { day ->
         val existing = s.items.firstOrNull { it.kind == Kind.DINNER && it.date == day }
-        DinnerDialog(day, existing, onDismiss = { editingDay = null }) { date, time, meal, cook ->
+        DinnerDialog(day, existing, s, vm, onDismiss = { editingDay = null }) { date, time, meal, cook ->
             vm.saveDinner(existing, date, time, meal, cook); editingDay = null
         }
     }
@@ -226,7 +246,7 @@ fun DinnerScreen(s: HubState, vm: HubViewModel) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DinnerDialog(
-    day: LocalDate, existing: Item?, onDismiss: () -> Unit,
+    day: LocalDate, existing: Item?, s: HubState, vm: HubViewModel, onDismiss: () -> Unit,
     onSave: (LocalDate, LocalTime, String, String?) -> Unit,
 ) {
     var meal by remember { mutableStateOf(existing?.title ?: "") }
@@ -239,6 +259,16 @@ private fun DinnerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(meal, { meal = it }, label = { Text("What's for dinner") }, singleLine = true)
+                if (meal.isNotBlank()) {
+                    val name = meal.trim()
+                    val ingredients = s.favouriteIngredients.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value.orEmpty()
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { vm.saveFavourite(name) }) { Text("+ Save as favourite") }
+                        if (ingredients.isNotEmpty()) {
+                            TextButton(onClick = { vm.addIngredientsToShopping(name, ingredients) }) { Text("Add ingredients to shopping") }
+                        }
+                    }
+                }
                 Text("Time", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Hub.Muted)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     (times + listOf(time)).distinct().sorted().forEach { t -> Pill(t.pretty(), time == t) { time = t } }

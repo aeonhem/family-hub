@@ -147,6 +147,54 @@ async def _favourites_api(client, tmp_path):
     assert (await client.get("/api/dinner/favourites")).status == 401
 
 
+def test_dinner_favourites_return_and_save_ingredients(tmp_path):
+    hub = server.Hub(None, server.Store(tmp_path), "family", "https://x", None, "parents")
+
+    async def check(client):
+        family = (await (await client.post("/api/login", json={"passcode": "family"})).json())["token"]
+        auth = {"Authorization": f"Bearer {family}"}
+        body = await (await client.get("/api/dinner/favourites", headers=auth)).json()
+        assert body["favourites"] == server.DEFAULT_DINNER_FAVOURITES
+        assert set(body["ingredients"]) == set(server.DEFAULT_DINNER_FAVOURITES)
+        assert all(4 <= len(v) <= 6 for v in body["ingredients"].values())
+        assert body["ingredients"]["Tacos"][0] == "Taco shells"
+        resp = await client.post("/api/dinner/favourites",
+                                 json={"add": "Lasagne", "ingredients": [" Pasta sheets ", "", "Mince"]}, headers=auth)
+        assert (await resp.json())["ingredients"]["Lasagne"] == ["Pasta sheets", "Mince"]
+        assert server.Store(tmp_path).read("dinner_ingredients.json", {}) == {"Lasagne": ["Pasta sheets", "Mince"]}
+        body = await (await client.get("/api/dinner/favourites", headers=auth)).json()
+        assert body["ingredients"]["Lasagne"] == ["Pasta sheets", "Mince"]
+        # Custom ingredients replace the default ones for the same meal.
+        await client.post("/api/dinner/favourites", json={"add": "tacos", "ingredients": ["Wraps"]}, headers=auth)
+        body = await (await client.get("/api/dinner/favourites", headers=auth)).json()
+        assert body["ingredients"]["Tacos"] == ["Wraps"]
+        bad = await client.post("/api/dinner/favourites", json={"add": "Soup", "ingredients": "milk"}, headers=auth)
+        assert bad.status == 400
+    run_client(hub, check)
+
+
+def test_voice_worker_can_add_to_shopping(tmp_path):
+    from test_server import FakeShopping
+    fake = FakeShopping()
+    hub = server.Hub(None, server.Store(tmp_path), "family", "https://x", None, "parents", home_shopping=fake,
+                     voice_token="voice-secret")
+    off = server.Hub(None, server.Store(tmp_path), "family", "https://x", None, "parents", voice_token="voice-secret")
+    voice = {"Authorization": "Bearer voice-secret"}
+
+    async def check(client):
+        resp = await client.post("/api/shopping", json={"name": "Nappies", "urgent": True}, headers=voice)
+        assert resp.status == 200
+        assert fake.added == [("Nappies", "", True)]
+        # The worker token reaches nothing else on the list.
+        assert (await client.get("/api/shopping", headers=voice)).status == 401
+
+    async def check_off(client):
+        resp = await client.post("/api/shopping", json={"name": "Milk"}, headers=voice)
+        assert resp.status == 503
+    run_client(hub, check)
+    run_client(off, check_off)
+
+
 # ---------- the 2 pm dinner nudge ----------
 
 def dinner_item(day):

@@ -55,6 +55,18 @@ DINNER_NUDGE_LATEST = time(14, 30)
 DEFAULT_DINNER_FAVOURITES = ["Spaghetti bolognese", "Tacos", "Chicken stir fry", "Roast chicken",
                              "Chicken schnitzel", "Fried rice", "Curried sausages", "Homemade pizza",
                              "Butter chicken", "Fish and chips"]
+DEFAULT_DINNER_INGREDIENTS: dict[str, list[str]] = {
+    "Spaghetti bolognese": ["Spaghetti", "Beef mince", "Pasta sauce", "Onion", "Parmesan"],
+    "Tacos": ["Taco shells", "Beef mince", "Lettuce", "Tomatoes", "Grated cheese", "Sour cream"],
+    "Chicken stir fry": ["Chicken breast", "Stir fry vegetables", "Soy sauce", "Noodles", "Garlic"],
+    "Roast chicken": ["Whole chicken", "Potatoes", "Pumpkin", "Carrots", "Gravy mix"],
+    "Chicken schnitzel": ["Chicken schnitzel", "Breadcrumbs", "Eggs", "Lemon", "Salad mix"],
+    "Fried rice": ["Rice", "Eggs", "Frozen peas and corn", "Bacon", "Soy sauce"],
+    "Curried sausages": ["Sausages", "Curry powder", "Onion", "Frozen peas", "Rice"],
+    "Homemade pizza": ["Pizza bases", "Pizza sauce", "Grated cheese", "Ham", "Pineapple"],
+    "Butter chicken": ["Chicken thigh", "Butter chicken sauce", "Rice", "Naan bread", "Cream"],
+    "Fish and chips": ["Fish fillets", "Frozen chips", "Lemon", "Tartare sauce", "Peas"],
+}
 MAX_DINNER_FAVOURITES = 20
 STATE_DIR = Path(os.getenv("STATE_DIRECTORY", HERE / "state"))
 STATIC = HERE / "static"
@@ -397,7 +409,8 @@ def today() -> date:
 
 # The only calls the voice worker's token may make besides /api/voice/next and /reply.
 VOICE_WORKER_CALLS = {("GET", "/api/items"), ("GET", "/api/weather"), ("POST", "/api/dinner"),
-                      ("POST", "/api/chores"), ("POST", "/api/memos"), ("POST", "/api/lights/goodnight")}
+                      ("POST", "/api/chores"), ("POST", "/api/memos"), ("POST", "/api/lights/goodnight"),
+                      ("POST", "/api/shopping")}
 
 
 class Hub:
@@ -655,7 +668,17 @@ class Hub:
         return web.json_response({"ok": True})
 
     async def dinner_favourites(self, request: web.Request) -> web.Response:
-        return web.json_response({"favourites": self.store.read("dinner_favourites.json", list(DEFAULT_DINNER_FAVOURITES))})
+        favs = [str(f) for f in self.store.read("dinner_favourites.json", list(DEFAULT_DINNER_FAVOURITES))]
+        return web.json_response({"favourites": favs, "ingredients": self._dinner_ingredients(favs)})
+
+    def _dinner_ingredients(self, favs: list[str]) -> dict[str, list[str]]:
+        """Default ingredients merged with saved ones (saved wins), for the current favourites only."""
+        saved = self.store.read("dinner_ingredients.json", {})
+        if not isinstance(saved, dict):
+            saved = {}
+        by_lower = {k.lower(): v for k, v in DEFAULT_DINNER_INGREDIENTS.items()}
+        by_lower.update({str(k).lower(): v for k, v in saved.items() if isinstance(v, list)})
+        return {meal: [str(i) for i in by_lower[meal.lower()]] for meal in favs if meal.lower() in by_lower}
 
     async def save_dinner_favourites(self, request: web.Request) -> web.Response:
         body = await request.json()
@@ -664,17 +687,27 @@ class Hub:
             meal = str(body["add"]).strip()[:200]
             if not meal:
                 raise web.HTTPBadRequest(text="Favourite needs a name")
+            ingredients = body.get("ingredients")
+            if ingredients is not None:
+                if not isinstance(ingredients, list) or not all(isinstance(i, str) for i in ingredients):
+                    raise web.HTTPBadRequest(text="Ingredients must be a list of words")
+                ingredients = [i.strip() for i in ingredients if i.strip()]
             if meal.lower() not in (f.lower() for f in favs):
                 if len(favs) >= MAX_DINNER_FAVOURITES:
                     raise web.HTTPBadRequest(text=f"Only {MAX_DINNER_FAVOURITES} favourites fit. Remove one first.")
                 favs.append(meal)
+            if ingredients:
+                saved = self.store.read("dinner_ingredients.json", {})
+                saved = {k: v for k, v in saved.items() if k.lower() != meal.lower()} if isinstance(saved, dict) else {}
+                saved[meal] = ingredients
+                self.store.write("dinner_ingredients.json", saved)
         elif body.get("remove") is not None:
             gone = str(body["remove"]).strip().lower()
             favs = [f for f in favs if f.lower() != gone]
         else:
             raise web.HTTPBadRequest(text="Say add or remove")
         self.store.write("dinner_favourites.json", favs)
-        return web.json_response({"favourites": favs})
+        return web.json_response({"favourites": favs, "ingredients": self._dinner_ingredients(favs)})
 
     async def send_memo(self, request: web.Request) -> web.Response:
         body = await request.json()
