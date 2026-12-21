@@ -1,5 +1,5 @@
 // Family Hub service worker: memo alerts, and the last-loaded page when offline.
-const CACHE = 'familyhub-v2';
+const CACHE = 'familyhub-v3';
 const SHELL = ['/', '/app.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

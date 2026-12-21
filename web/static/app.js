@@ -110,6 +110,9 @@ const S = {
   lights: null, // null until loaded
   scenes: [],
   lightsError: '',
+  goodnightMsg: '', // what the last Goodnight press did
+  goodnightBusy: false,
+  favs: null, // dinner favourites, null until loaded
   shopping: null, // {list, items, recent} from Bring!, null until loaded
   shoppingError: '',
   shopName: '',
@@ -155,6 +158,7 @@ async function refresh() {
     .then((d) => {
       S.today = d.today; S.items = d.items; S.focus = d.focus || {}; S.focusStart = d.focus_start || null;
       S.loaded = true; render();
+      if (S.favs === null) loadFavs();
     })
     .catch((e) => { if (S.token) snack(e.message); })
     .finally(() => { refreshing = null; });
@@ -207,6 +211,46 @@ async function setLight(id, body, local) {
   }
   clearTimeout(lightsSettle);
   lightsSettle = setTimeout(loadLights, LIGHTS_SETTLE_MS);
+}
+
+async function loadFavs() {
+  try {
+    S.favs = (await api('/api/dinner/favourites')).favourites;
+    render();
+  } catch (_) { /* the chip row just stays hidden */ }
+}
+
+async function saveFav(meal) {
+  try {
+    S.favs = (await api('/api/dinner/favourites', { add: meal })).favourites;
+    snack(`Saved ${meal} as a favourite`);
+  } catch (e) {
+    snack(e.message);
+  }
+  render();
+}
+
+async function goodnight(fade) {
+  if (S.goodnightBusy) return;
+  S.goodnightBusy = true; S.goodnightMsg = fade ? 'Starting the 30 second fade…' : 'Turning the lights off…'; render();
+  try {
+    const r = await api('/api/lights/goodnight', { fade });
+    const done = [...r.turned_off, ...r.fading];
+    const parts = [];
+    if (r.turned_off.length) parts.push(`turned off ${r.turned_off.join(', ')}`);
+    if (r.fading.length) parts.push(`fading ${r.fading.join(', ')} (off in 30 seconds)`);
+    let msg = parts.length ? `Goodnight: ${parts.join('; ')}.` : 'Goodnight: no lights to turn off.';
+    if (r.failed.length) {
+      msg = `${done.length ? msg + ' ' : ''}Could not turn off: ${r.failed.map((f) => `${f.name} (${f.reason})`).join(', ')}.`;
+    }
+    S.goodnightMsg = msg;
+  } catch (e) {
+    S.goodnightMsg = `Could not turn off: ${e.message}`;
+  }
+  S.goodnightBusy = false;
+  render();
+  clearTimeout(lightsSettle);
+  lightsSettle = setTimeout(loadLights, fade ? 35000 : LIGHTS_SETTLE_MS);
 }
 
 let shoppingLoading = false;
@@ -415,7 +459,12 @@ function weatherCard() {
 function dinnerTab() {
   const today = S.today;
   const week = [0, 1, 2, 3, 4, 5, 6].map((n) => D.add(today, n));
-  return `<div class="stack tight">${week.map((day) => {
+  const tomorrow = D.add(today, 1);
+  const favs = S.favs && S.favs.length ? `<section class="favourites" aria-label="Favourites">
+      <div class="field-label">Favourites · tap to set ${esc(D.short(tomorrow))}'s dinner</div>
+      <div class="pills">${S.favs.map((f) => `<button class="pill" data-action="fav-dinner" data-value="${esc(f)}">${esc(f)}</button>`).join('')}</div>
+    </section>` : '';
+  return `<div class="stack tight">${favs}${week.map((day) => {
     const d = dinnerOn(day);
     const detail = [d && d.cook, d && d.time && pretty(d.time), day === today ? 'tonight' : null].filter(Boolean);
     return `<button class="day-row ${day === today ? 'today' : ''}" data-action="dinner" data-day="${day}">
@@ -562,7 +611,15 @@ function lightsTab() {
   if (S.lights === null) {
     return `<p class="empty padded">${S.lightsError ? esc(S.lightsError) : 'Finding the lights…'}</p>`;
   }
+  const failedMsg = S.goodnightMsg.includes('Could not');
   return `<div class="stack tight">
+    <div class="goodnight">
+      <div class="goodnight-buttons">
+        <button class="btn round" data-action="goodnight" data-fade="false" ${S.goodnightBusy ? 'disabled' : ''}>Goodnight</button>
+        <button class="btn round" data-action="goodnight" data-fade="true" ${S.goodnightBusy ? 'disabled' : ''}>Goodnight (30s fade)</button>
+      </div>
+      ${S.goodnightMsg ? `<p class="${failedMsg ? 'error-text' : 'empty'}" role="status">${esc(S.goodnightMsg)}</p>` : ''}
+    </div>
     ${S.lightsError ? `<div class="error-text">${esc(S.lightsError)}</div>` : ''}
     ${S.lights.length ? S.lights.map(lightCard).join('')
       : '<p class="empty padded">No lights yet. Add them in the Smart Life app, then come back here.</p>'}
@@ -644,6 +701,7 @@ function dialogHtml() {
         <div class="pills">${[...FAMILY, 'Takeaway'].map((n) => pill(n, d.cook === n, 'dinner-cook')).join('')}</div>
       </div>
       <div class="actions">
+        <button class="btn-text" data-action="save-fav" ${d.meal.trim() ? '' : 'disabled'}>+ Save as favourite</button>
         <button class="btn-text" data-action="close-dialog">Cancel</button>
         <button class="btn round" data-action="save-dinner" ${d.meal.trim() ? '' : 'disabled'}>Save</button>
       </div>
@@ -805,6 +863,16 @@ const actions = {
     };
     render(); focusSoon('meal');
   },
+  'fav-dinner'(el) {
+    // One tap: tomorrow's dinner becomes this meal (keeping its time and cook if it had one).
+    const day = D.add(S.today, 1);
+    const meal = el.dataset.value;
+    const existing = dinnerOn(day);
+    write('/api/dinner', { id: existing ? existing.id : null, day, time: (existing && existing.time) || DEFAULT_DINNER_TIME,
+      meal, cook: existing ? existing.cook : null }, `Dinner on ${D.medium(day)} is ${meal}`);
+  },
+  'save-fav'() { saveFav(S.dialog.meal.trim()); },
+  goodnight(el) { goodnight(el.dataset.fade === 'true'); },
   'dinner-time'(el) { S.dialog.time = el.dataset.value; render(); },
   'dinner-cook'(el) { S.dialog.cook = S.dialog.cook === el.dataset.value ? null : el.dataset.value; render(); },
   'save-dinner'() {

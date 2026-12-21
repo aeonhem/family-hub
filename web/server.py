@@ -50,6 +50,12 @@ KID = os.getenv("KID_NAME", "Erlina")
 TZ = ZoneInfo(os.getenv("TIMEZONE", "Australia/Brisbane"))
 MORNING = time.fromisoformat(os.getenv("MORNING_TIME", "07:00"))
 MORNING_LATEST = time(11, 0)
+DINNER_NUDGE = time(14, 0)  # a quiet push to Sally if dinner isn't set yet
+DINNER_NUDGE_LATEST = time(14, 30)
+DEFAULT_DINNER_FAVOURITES = ["Spaghetti bolognese", "Tacos", "Chicken stir fry", "Roast chicken",
+                             "Chicken schnitzel", "Fried rice", "Curried sausages", "Homemade pizza",
+                             "Butter chicken", "Fish and chips"]
+MAX_DINNER_FAVOURITES = 20
 STATE_DIR = Path(os.getenv("STATE_DIRECTORY", HERE / "state"))
 STATIC = HERE / "static"
 WATCH_EVERY = 30  # seconds between memo checks
@@ -391,7 +397,7 @@ def today() -> date:
 
 # The only calls the voice worker's token may make besides /api/voice/next and /reply.
 VOICE_WORKER_CALLS = {("GET", "/api/items"), ("GET", "/api/weather"), ("POST", "/api/dinner"),
-                      ("POST", "/api/chores"), ("POST", "/api/memos")}
+                      ("POST", "/api/chores"), ("POST", "/api/memos"), ("POST", "/api/lights/goodnight")}
 
 
 class Hub:
@@ -527,6 +533,14 @@ class Hub:
             "scenes": [{"id": k, "label": label} for k, (label, _) in lights.SCENES.items()],
         })
 
+    async def lights_goodnight(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        fade = body.get("fade") is True if isinstance(body, dict) else False
+        return web.json_response(await self._lights_call("goodnight", fade=fade))
+
     async def light_set(self, request: web.Request) -> web.Response:
         change = light_change(await request.json())
         try:
@@ -639,6 +653,28 @@ class Hub:
         await gcal(self.cal.save_dinner, existing, date.fromisoformat(body["day"]),
                    time.fromisoformat(body["time"]), meal, cook)
         return web.json_response({"ok": True})
+
+    async def dinner_favourites(self, request: web.Request) -> web.Response:
+        return web.json_response({"favourites": self.store.read("dinner_favourites.json", list(DEFAULT_DINNER_FAVOURITES))})
+
+    async def save_dinner_favourites(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        favs = [str(f) for f in self.store.read("dinner_favourites.json", list(DEFAULT_DINNER_FAVOURITES))]
+        if body.get("add") is not None:
+            meal = str(body["add"]).strip()[:200]
+            if not meal:
+                raise web.HTTPBadRequest(text="Favourite needs a name")
+            if meal.lower() not in (f.lower() for f in favs):
+                if len(favs) >= MAX_DINNER_FAVOURITES:
+                    raise web.HTTPBadRequest(text=f"Only {MAX_DINNER_FAVOURITES} favourites fit. Remove one first.")
+                favs.append(meal)
+        elif body.get("remove") is not None:
+            gone = str(body["remove"]).strip().lower()
+            favs = [f for f in favs if f.lower() != gone]
+        else:
+            raise web.HTTPBadRequest(text="Say add or remove")
+        self.store.write("dinner_favourites.json", favs)
+        return web.json_response({"favourites": favs})
 
     async def send_memo(self, request: web.Request) -> web.Response:
         body = await request.json()
@@ -887,12 +923,33 @@ class Hub:
         self.state["morning_sent"] = now.date().isoformat()
         self.store.write("state.json", self.state)
 
+    async def dinner_nudge(self, now: datetime | None = None) -> bool:
+        """One quiet push to Sally at about 2 pm if today has no dinner yet."""
+        now = now or datetime.now(TZ)
+        day = now.date().isoformat()
+        if not (DINNER_NUDGE <= now.time() < DINNER_NUDGE_LATEST) or self.state.get("dinner_nudge_sent") == day:
+            return False
+        items = await gcal(self.cal.items, now.date(), now.date())
+        if any(i.kind == "dinner" and i.covers(now.date()) for i in items):
+            self.state["dinner_nudge_sent"] = day
+            self.store.write("state.json", self.state)
+            return False
+        text = "Dinner not set. Pick from favourites?"
+        await self.push([s for s in self.subs if s["person"] == "Sally"],
+                        {"title": "Dinner not set", "body": text, "tag": "dinner-nudge", "url": "/?tab=dinner"})
+        await self.push_phones([p for p in self.phones if p["person"] == "Sally"],
+                               {"title": "Dinner not set", "body": text, "tag": "dinner-nudge", "tab": "dinner"})
+        self.state["dinner_nudge_sent"] = day
+        self.store.write("state.json", self.state)
+        return True
+
     async def watch(self, app: web.Application):
         async def loop():
             while True:
                 try:
                     await self.deliver_memos()
                     await self.morning()
+                    await self.dinner_nudge()
                 except Exception:
                     log.exception("memo check failed; will retry")
                 await asyncio.sleep(WATCH_EVERY)
@@ -944,7 +1001,10 @@ def make_app(hub: Hub) -> web.Application:
     app.router.add_get("/api/school", hub.school)
     app.router.add_post("/api/school/{id}/seen", hub.school_seen)
     app.router.add_get("/api/lights", hub.lights_list)
+    app.router.add_post("/api/lights/goodnight", hub.lights_goodnight)  # before the {id} route
     app.router.add_post("/api/lights/{id}", hub.light_set)
+    app.router.add_get("/api/dinner/favourites", hub.dinner_favourites)
+    app.router.add_post("/api/dinner/favourites", hub.save_dinner_favourites)
     app.router.add_get("/api/shopping", hub.shopping_list)
     app.router.add_post("/api/shopping", hub.shopping_add)
     app.router.add_post("/api/shopping/{id}/done", hub.shopping_done)

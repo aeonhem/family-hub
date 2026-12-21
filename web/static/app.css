@@ -403,6 +403,15 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 }
 .error-text { color: #B3261E; font-size: 14px; }
 
+/* Lights: Goodnight bar; Dinner: favourites row */
+.goodnight { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 8px; }
+.goodnight-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.goodnight p { margin: 0; overflow-wrap: anywhere; }
+.favourites { padding: 0 0 8px; }
+.favourites .pill { max-width: 100%; overflow-wrap: anywhere; }
+.dialog .actions [data-action="save-fav"] { margin-right: auto; }
+.dialog .actions [data-action="save-fav"]:disabled { opacity: .4; }
+
 /* ---------- Memos ---------- */
 
 .memo-card {

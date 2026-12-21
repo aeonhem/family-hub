@@ -63,6 +63,16 @@ class LightsError(Exception):
     pass
 
 
+# The goodnight scene switches off these rooms' lights (not the hallway), and
+# can step them down through these brightness percentages first.
+GOODNIGHT_ROOMS = ("bedroom", "shower", "kitchen")
+FADE_STEPS = (60, 30, 10)
+
+
+def is_goodnight_light(name: str) -> bool:
+    return any(room in name.lower() for room in GOODNIGHT_ROOMS)
+
+
 def string_to_sign(method: str, path: str, query: dict | None, body: bytes) -> str:
     """Tuya's signing string: method, body SHA-256, (no signed headers), and the
     path with its query sorted by key. Tuya signs the query as written, not
@@ -278,6 +288,40 @@ class Lights:
                     light["mode"] = c["value"]
                 elif c["code"] == "colour_data_v2":
                     light["hsv"] = c["value"]
+
+    def goodnight(self, fade: bool = False, sleep_fn=time.sleep) -> dict:
+        """Turn off the bedroom, shower and kitchen lights. With [fade], lights
+        that dim step down to 60, 30 and 10% over 30 seconds (in a background
+        thread) and then switch off. Returns what was turned off, what is
+        fading and what failed."""
+        turned_off: list[str] = []
+        fading: list[str] = []
+        failed: list[dict] = []
+        for light in self.list():
+            if not is_goodnight_light(light["name"]):
+                continue
+            if not light["online"]:
+                failed.append({"name": light["name"], "reason": "offline"})
+            elif fade and light.get("dim"):
+                threading.Thread(target=self._fade_off, args=(light["id"], light["name"], sleep_fn),
+                                 daemon=True).start()
+                fading.append(light["name"])
+            else:
+                try:
+                    self.set(light["id"], on=False)
+                    turned_off.append(light["name"])
+                except LightsError as e:
+                    failed.append({"name": light["name"], "reason": str(e.args[0])})
+        return {"turned_off": turned_off, "fading": fading, "failed": failed, "fade": bool(fade)}
+
+    def _fade_off(self, device_id: str, name: str, sleep_fn) -> None:
+        try:
+            for step in FADE_STEPS:
+                self.set(device_id, brightness=step)
+                sleep_fn(10)
+            self.set(device_id, on=False)
+        except LightsError as e:
+            log.warning("Goodnight fade failed for %s: %s", name, e)
 
 
 if __name__ == "__main__":
