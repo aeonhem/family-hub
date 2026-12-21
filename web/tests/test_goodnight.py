@@ -43,16 +43,16 @@ HOUSE = [bulb("b", "Bedroom"), bulb("bl", "Bedroom lamp"), bulb("h", "Hallway"),
 
 
 def test_is_goodnight_light():
-    assert [lights.is_goodnight_light(n) for n in ("Bedroom", "bedroom LAMP", "Kitchen", "Shower", "Hallway")] == \
-        [True, True, True, True, False]
+    assert [lights.is_goodnight_light(n) for n in ("Bedroom", "bedroom LAMP", "Kitchen", "Shower", "Hallway", "Toilet")] == \
+        [True, False, True, True, True, False]
 
 
-def test_goodnight_turns_off_target_rooms_and_skips_hallway():
+def test_goodnight_turns_off_target_rooms_and_skips_bedroom_lamp():
     home = Home(HOUSE)
     r = home.goodnight()
-    assert r == {"turned_off": ["Bedroom", "Bedroom lamp", "Kitchen", "Shower"], "fading": [], "failed": [],
+    assert r == {"turned_off": ["Bedroom", "Hallway", "Kitchen", "Shower"], "fading": [], "failed": [],
                  "fade": False}
-    assert home.sent == [(i, {"on": False}) for i in ("b", "bl", "k", "s")]
+    assert home.sent == [(i, {"on": False}) for i in ("b", "h", "k", "s")]
 
 
 def test_goodnight_reports_offline_and_failed_lights():
@@ -64,7 +64,7 @@ def test_goodnight_reports_offline_and_failed_lights():
 
 
 def test_goodnight_fade_steps_down_then_off():
-    home = Home([bulb("b", "Bedroom"), bulb("h", "Hallway"), bulb("k", "Kitchen", dim=None)])
+    home = Home([bulb("b", "Bedroom"), bulb("bl", "Bedroom lamp"), bulb("k", "Kitchen", dim=None)])
     sleeps = []
     r = home.goodnight(fade=True, sleep_fn=sleeps.append)
     assert r == {"turned_off": ["Kitchen"], "fading": ["Bedroom"], "failed": [], "fade": True}
@@ -74,7 +74,7 @@ def test_goodnight_fade_steps_down_then_off():
     assert [c for d, c in home.sent if d == "b"] == [{"brightness": 60}, {"brightness": 30},
                                                       {"brightness": 10}, {"on": False}]
     assert sleeps == [10, 10, 10]
-    assert ("k", {"on": False}) in home.sent and not any(d == "h" for d, _ in home.sent)
+    assert ("k", {"on": False}) in home.sent and not any(d == "bl" for d, _ in home.sent)
 
 
 def test_goodnight_fade_failure_is_caught():
@@ -98,7 +98,7 @@ async def _goodnight_api(client, home):
     family = (await (await client.post("/api/login", json={"passcode": "family"})).json())["token"]
     resp = await client.post("/api/lights/goodnight", json={}, headers={"Authorization": f"Bearer {family}"})
     body = await resp.json()
-    assert resp.status == 200 and body["turned_off"] == ["Bedroom", "Bedroom lamp", "Kitchen", "Shower"]
+    assert resp.status == 200 and body["turned_off"] == ["Bedroom", "Hallway", "Kitchen", "Shower"]
     assert body["fade"] is False
     # No body at all means no fade.
     resp = await client.post("/api/lights/goodnight", headers={"Authorization": "Bearer voice-secret"})

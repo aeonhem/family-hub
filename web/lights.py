@@ -63,14 +63,19 @@ class LightsError(Exception):
     pass
 
 
-# The goodnight scene switches off these rooms' lights (not the hallway), and
-# can step them down through these brightness percentages first.
-GOODNIGHT_ROOMS = ("bedroom", "shower", "kitchen")
+# The goodnight scene switches off these rooms at Sally's (not Julian's
+# bedroom lamp, and never the toilet light left on for Chelsea), and can step
+# them down through these brightness percentages first.
+GOODNIGHT_ROOMS = ("bedroom", "shower", "kitchen", "hallway")
+GOODNIGHT_EXCLUDE = ("bedroom lamp", "toilet")
 FADE_STEPS = (60, 30, 10)
 
 
 def is_goodnight_light(name: str) -> bool:
-    return any(room in name.lower() for room in GOODNIGHT_ROOMS)
+    low = name.lower()
+    if any(ex in low for ex in GOODNIGHT_EXCLUDE):
+        return False
+    return any(room in low for room in GOODNIGHT_ROOMS)
 
 
 def string_to_sign(method: str, path: str, query: dict | None, body: bytes) -> str:
