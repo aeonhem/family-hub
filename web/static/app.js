@@ -580,14 +580,17 @@ function shoppingTab() {
           <span><span class="name">${esc(i.name)}</span>${i.note ? `<span class="sub">${esc(i.note)}</span>` : ''}</span>
         </button>
         <button class="link move" data-action="shop-urgent" data-id="${esc(i.id)}" ${i.id ? '' : 'disabled'}
-          aria-label="Move ${esc(i.name)} to ${i.urgent ? 'Everyday' : 'Urgent'}">${i.urgent ? 'Not urgent' : 'Urgent'}</button>
+          aria-label="Move ${esc(i.name)} to ${i.urgent ? 'Everyday' : 'Urgent'}">${i.urgent ? 'Make everyday' : 'Make urgent'}</button>
       </div>`).join('');
   return `<div class="stack tight">
     ${S.shoppingError ? `<div class="error-text">${esc(S.shoppingError)}</div>` : ''}
     <section class="card">
       <div class="field"><input id="shop-name" maxlength="60" placeholder=" " autocomplete="off" value="${esc(S.shopName)}"><label for="shop-name">Add an item</label></div>
       <div class="field"><input id="shop-note" maxlength="80" placeholder=" " autocomplete="off" value="${esc(S.shopNote)}"><label for="shop-note">Note, e.g. 2 litres (optional)</label></div>
-      <div class="pills"><button class="pill urgent" data-action="shop-urgent-new" aria-pressed="${S.shopUrgent}">Urgent</button></div>
+      <div class="pills">
+        <button class="pill" data-action="shop-urgent-set" data-urgent="false" aria-pressed="${!S.shopUrgent}">Everyday</button>
+        <button class="pill urgent" data-action="shop-urgent-set" data-urgent="true" aria-pressed="${S.shopUrgent}">Urgent</button>
+      </div>
       <button class="btn block" data-action="shop-add" ${S.shopName.trim() ? '' : 'disabled'}>Add to ${S.shopUrgent ? 'Urgent' : 'Everyday'}</button>
     </section>
     <section class="card">
@@ -787,8 +790,8 @@ const actions = {
     render(); focusSoon('shop-name');
     shop('/api/shopping', { name, note, urgent }, `Added ${name}${urgent ? ' to Urgent' : ''}`);
   },
-  'shop-urgent-new'() {
-    S.shopUrgent = !S.shopUrgent;
+  'shop-urgent-set'(el) {
+    S.shopUrgent = el.dataset.urgent === 'true';
     render();
   },
   'shop-urgent'(el) {

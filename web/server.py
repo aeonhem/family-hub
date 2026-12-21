@@ -80,7 +80,7 @@ SCHOOL_SEEN_DAYS = 14  # and seen ones stay in the Seen list this long
 WEATHER_PLACE = os.getenv("WEATHER_PLACE", "Molendinar")
 WEATHER_LAT = float(os.getenv("WEATHER_LAT", "-27.9744"))
 WEATHER_LON = float(os.getenv("WEATHER_LON", "153.359"))
-WEATHER_EVERY = 60 * 60
+WEATHER_EVERY = 10 * 60
 WEATHER_RETRY = 10 * 60  # after a failed fetch, keep showing the last weather this long before trying again
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
 # Erlina's IEP goal (2027): she marks each school day Focused or Not focused.
