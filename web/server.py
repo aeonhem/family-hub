@@ -470,7 +470,7 @@ class Hub:
             # POST /api/location wants their passcode; everyone sees the map.
             if request.path == "/api/location":
                 need = [self.parent_token]
-            if request.path.startswith(("/api/lights", "/api/shopping")) or request.path == "/api/locations":
+            if request.path.startswith(("/api/lights", "/api/shopping")) or request.path in ("/api/locations", "/api/dinner/favourites"):
                 need = [self.token, self.parent_token]
             # The laptop worker: its own token, for the voice queue and a few read/add calls only.
             if request.path in ("/api/voice/next", "/api/voice/reply"):

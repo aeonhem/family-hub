@@ -28,6 +28,7 @@ SWITCH_CODES = ("switch_led", "switch_1", "switch")
 # Brightness codes with Tuya's usual range for each (newer bulbs use v2).
 BRIGHTNESS = {"bright_value_v2": (10, 1000), "bright_value": (25, 255)}
 TOKEN_INVALID = {1010, 1011}  # token expired or not valid: get a new one and retry once
+TRANSIENT_ERRORS = {500, 501}  # Tuya cloud hiccup ("request fail with unkown error"): refresh token and retry once
 
 
 def _white(bright: int, temperature: int) -> dict:
@@ -251,7 +252,10 @@ class Lights:
         except urllib.error.URLError as e:
             raise LightsError("Can't reach Smart Life right now") from e
         if not reply.get("success"):
-            raise LightsError(f"Smart Life said: {reply.get('msg') or reply.get('code')}", reply.get("code"))
+            code = reply.get("code")
+            if code in TRANSIENT_ERRORS:
+                raise LightsError("Smart Life had a temporary error. Tap Refresh to try again.", code)
+            raise LightsError(f"Smart Life said: {reply.get('msg') or code}", code)
         return reply["result"]
 
     def _token(self) -> str:
@@ -265,9 +269,12 @@ class Lights:
             try:
                 return self._request(*args, **kwargs)
             except LightsError as e:
-                if len(e.args) < 2 or e.args[1] not in TOKEN_INVALID:
+                code = e.args[1] if len(e.args) >= 2 else None
+                if code not in TOKEN_INVALID and code not in TRANSIENT_ERRORS:
                     raise
                 self.token = ""
+                if code in TRANSIENT_ERRORS:
+                    time.sleep(0.5)
                 return self._request(*args, **kwargs)
 
     def list(self) -> list[dict]:

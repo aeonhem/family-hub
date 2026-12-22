@@ -441,6 +441,99 @@ def test_sent_state_shows_until_the_device_reports():
     assert lights.with_sent(stale, None) is stale
 
 
+def _fake_tuya_urlopen(replies, seen):
+    from contextlib import contextmanager
+    from urllib.parse import urlparse
+
+    class Resp:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def read(self):
+            import json
+            return json.dumps(self.payload).encode()
+
+    @contextmanager
+    def fake(req, timeout=15):
+        p = urlparse(req.full_url)
+        seen.append((p.path + ("?" + p.query if p.query else ""), req.get_header("Access_token")))
+        yield Resp(replies.pop(0))
+
+    return fake
+
+
+def test_lights_call_retries_once_on_transient_error(tmp_path, monkeypatch):
+    import json
+    import time
+
+    keys = tmp_path / "tuya.json"
+    keys.write_text(json.dumps({"endpoint": "https://openapi.tuyaeu.com", "access_id": "id",
+                                "access_secret": "secret", "uid": "u1"}))
+    tuya = lights.Lights(keys)
+    sleeps, seen = [], []
+    monkeypatch.setattr(lights.time, "sleep", sleeps.append)
+
+    # 501 clears token, waits 0.5s, fetches a fresh token, and succeeds on the retry.
+    tuya.token, tuya.token_expires = "stale", time.time() + 3600
+    replies = [
+        {"success": False, "code": 501, "msg": "request fail with unkown error"},
+        {"success": True, "result": {"access_token": "fresh", "expire_time": 7200}},
+        {"success": True, "result": [{"id": "d1"}]},
+    ]
+    monkeypatch.setattr(lights.urllib.request, "urlopen", _fake_tuya_urlopen(replies, seen))
+    assert tuya._call("GET", "/v1.0/users/u1/devices") == [{"id": "d1"}]
+    assert tuya.token == "fresh"
+    assert sleeps == [0.5]
+    assert seen == [
+        ("/v1.0/users/u1/devices", "stale"),
+        ("/v1.0/token?grant_type=1", None),
+        ("/v1.0/users/u1/devices", "fresh"),
+    ]
+
+    # 500 also retries once.
+    sleeps.clear()
+    seen.clear()
+    tuya.token, tuya.token_expires = "stale2", time.time() + 3600
+    replies = [
+        {"success": False, "code": 500, "msg": "server error"},
+        {"success": True, "result": {"access_token": "fresh2", "expire_time": 7200}},
+        {"success": True, "result": {"ok": True}},
+    ]
+    monkeypatch.setattr(lights.urllib.request, "urlopen", _fake_tuya_urlopen(replies, seen))
+    assert tuya._call("POST", "/v1.0/iot-03/devices/d1/commands", body={"commands": []}) == {"ok": True}
+    assert tuya.token == "fresh2" and sleeps == [0.5]
+
+    # If the retry also fails with 501, raise the friendly message without retrying again.
+    sleeps.clear()
+    seen.clear()
+    tuya.token, tuya.token_expires = "stale3", time.time() + 3600
+    replies = [
+        {"success": False, "code": 501, "msg": "request fail with unkown error"},
+        {"success": True, "result": {"access_token": "fresh3", "expire_time": 7200}},
+        {"success": False, "code": 501, "msg": "request fail with unkown error"},
+    ]
+    monkeypatch.setattr(lights.urllib.request, "urlopen", _fake_tuya_urlopen(replies, seen))
+    try:
+        tuya._call("GET", "/v1.0/users/u1/devices")
+        raise AssertionError("expected LightsError")
+    except lights.LightsError as e:
+        assert e.args == ("Smart Life had a temporary error. Tap Refresh to try again.", 501)
+    assert sleeps == [0.5] and len(seen) == 3
+
+    # Non-transient errors do not clear the token, sleep, or retry.
+    sleeps.clear()
+    seen.clear()
+    tuya.token, tuya.token_expires = "keep-me", time.time() + 3600
+    replies = [{"success": False, "code": 2001, "msg": "device offline"}]
+    monkeypatch.setattr(lights.urllib.request, "urlopen", _fake_tuya_urlopen(replies, seen))
+    try:
+        tuya._call("GET", "/v1.0/users/u1/devices")
+        raise AssertionError("expected LightsError")
+    except lights.LightsError as e:
+        assert e.args == ("Smart Life said: device offline", 2001)
+    assert tuya.token == "keep-me" and sleeps == [] and len(seen) == 1
+
+
 # ---------- Bring! shopping list ----------
 
 import shopping  # noqa: E402
@@ -955,3 +1048,38 @@ async def _focus_api(client, tmp_path):
                  {"day": "2026-10-07", "focused": "true"}):
         assert (await client.post("/api/focus", json=body, headers=auth)).status == 400
     assert (await (await client.get("/api/items", headers=auth)).json())["focus"] == {"2026-10-07": False}
+
+
+def test_dinner_favourites_accepts_parent_and_family_tokens(tmp_path):
+    hub = server.Hub(None, server.Store(tmp_path), "family", "https://x", None, "parents")
+    run_client(hub, lambda client: _dinner_favourites_auth(client, tmp_path))
+
+
+async def _dinner_favourites_auth(client, tmp_path):
+    family = (await (await client.post("/api/login", json={"passcode": "family"})).json())["token"]
+    parents = (await (await client.post("/api/school/login", json={"passcode": "parents"})).json())["token"]
+
+    for headers in ({}, {"Authorization": "Bearer "}, {"Authorization": "Bearer nope"}):
+        assert (await client.get("/api/dinner/favourites", headers=headers)).status == 401
+        assert (await client.post("/api/dinner/favourites", json={"add": "Lasagne"}, headers=headers)).status == 401
+
+    parent_auth = {"Authorization": f"Bearer {parents}"}
+    family_auth = {"Authorization": f"Bearer {family}"}
+
+    got = await client.get("/api/dinner/favourites", headers=parent_auth)
+    assert got.status == 200
+    body = await got.json()
+    assert body["favourites"] == server.DEFAULT_DINNER_FAVOURITES
+
+    added = await client.post("/api/dinner/favourites", json={"add": "Lasagne"}, headers=parent_auth)
+    assert added.status == 200
+    assert (await added.json())["favourites"][-1] == "Lasagne"
+    assert "Lasagne" in server.Store(tmp_path).read("dinner_favourites.json", [])
+
+    got_family = await client.get("/api/dinner/favourites", headers=family_auth)
+    assert got_family.status == 200
+    assert "Lasagne" in (await got_family.json())["favourites"]
+
+    removed = await client.post("/api/dinner/favourites", json={"remove": "Lasagne"}, headers=family_auth)
+    assert removed.status == 200
+    assert "Lasagne" not in (await removed.json())["favourites"]
