@@ -59,14 +59,18 @@ import com.aeonhem.familyhub.data.GoodnightResult
 import com.aeonhem.familyhub.data.Light
 import com.aeonhem.familyhub.data.LightScene
 import com.aeonhem.familyhub.data.LightsClient
+import com.aeonhem.familyhub.data.InFlight
 import com.aeonhem.familyhub.data.NeedsPasscode
 import com.aeonhem.familyhub.data.SchoolMailClient
 import com.aeonhem.familyhub.notify.MemoPush
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -104,15 +108,16 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(LightsState(linked = token != null))
     val state: StateFlow<LightsState> = _state
 
-    fun refresh() {
+    /** [keepError] leaves a failed change's message up; reloading would wipe it before anyone read it. */
+    fun refresh(keepError: Boolean = false) {
         val t = token ?: return _state.update { it.copy(linked = false) }
         viewModelScope.launch {
             _state.update { it.copy(linked = true, loading = true) }
             val result = withContext(Dispatchers.IO) { runCatching { client.list(t) } }
             result.onSuccess { found ->
-                _state.update { it.copy(loading = false, lights = found.lights, scenes = found.scenes, error = null) }
+                _state.update { it.copy(loading = false, lights = found.lights, scenes = found.scenes, error = if (keepError) it.error else null) }
             }
-                .onFailure { failed(it) }
+                .onFailure { failed(it, keepError) }
         }
     }
 
@@ -123,27 +128,30 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setOn(light: Light, on: Boolean) = send(light.copy(on = on)) { client.setOn(it, light.id, on) }
+    fun setOn(light: Light, on: Boolean) = send(light, light.copy(on = on)) { client.setOn(it, light.id, on) }
 
-    fun setBrightness(light: Light, percent: Int) = send(light.copy(brightness = percent)) { client.setBrightness(it, light.id, percent) }
+    fun setBrightness(light: Light, percent: Int) =
+        send(light, light.copy(brightness = percent)) { client.setBrightness(it, light.id, percent) }
 
     fun setColour(light: Light, c: LightColour) =
-        if (c.temp != null) send(light.copy(mode = "white", temp = c.temp)) { client.setTemp(it, light.id, c.temp) }
-        else send(light.copy(mode = "colour", color = c.hex)) { client.setColor(it, light.id, c.hex) }
+        if (c.temp != null) send(light, light.copy(mode = "white", temp = c.temp)) { client.setTemp(it, light.id, c.temp) }
+        else send(light, light.copy(mode = "colour", color = c.hex)) { client.setColor(it, light.id, c.hex) }
 
     fun setScene(light: Light, scene: LightScene) =
-        send(light.copy(mode = "scene", scene = scene.id)) { client.setScene(it, light.id, scene.id) }
+        send(light, light.copy(mode = "scene", scene = scene.id)) { client.setScene(it, light.id, scene.id) }
 
     /** Switches off the bedroom, shower and kitchen lights; with [fade], dimmable ones step down over 30 seconds first. */
     fun goodnight(fade: Boolean) {
         val t = token ?: return
         if (_state.value.goodnightBusy) return
         viewModelScope.launch {
-            _state.update { it.copy(goodnightBusy = true, goodnightMsg = null) }
+            _state.update { it.copy(goodnightBusy = true, goodnightMsg = if (fade) "Starting the 30 second fade…" else "Turning the lights off…") }
             val result = withContext(Dispatchers.IO) { runCatching { client.goodnight(t, fade) } }
             result.onSuccess { r ->
                 _state.update { it.copy(goodnightBusy = false, goodnightMsg = goodnightMessage(r)) }
                 refresh()
+                // The fading ones are still on now; look again once they have gone off.
+                if (r.fading.isNotEmpty()) { delay(35_000); refresh(keepError = true) }
             }.onFailure { e ->
                 if (e is NeedsPasscode) prefs.edit().remove("schoolToken").apply()
                 _state.update {
@@ -154,19 +162,36 @@ class LightsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Shows [changed] straight away; the server call follows, and a failure reloads the real state. */
-    private fun send(changed: Light, call: (String) -> Unit) {
+    private val sends = Mutex() // quick taps reach the light in the order they were made
+
+    private val inFlight = InFlight<Light>()
+    private var sending = 0
+    private var anyFailed = false
+
+    /** Shows [changed] straight away; the server call follows, and a failure puts the real state back. */
+    private fun send(before: Light, changed: Light, call: (String) -> Unit) {
         val t = token ?: return
-        _state.update { s -> s.copy(lights = s.lights.map { if (it.id == changed.id) changed else it }) }
+        inFlight.start(before.id, before)
+        sending++
+        show(changed)
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { call(t) } }
-            result.onFailure { failed(it); refresh() }
+            val result = sends.withLock { withContext(Dispatchers.IO) { runCatching { call(t) } } }
+            // Put it back here too: with no internet the reload fails as well.
+            val real = inFlight.finish(before.id, changed, result.isSuccess)
+            result.onFailure { show(real); failed(it); anyFailed = true }
+            // Reload after the last tap: sooner, it would miss the ones still on their way.
+            if (--sending == 0 && anyFailed) { anyFailed = false; refresh(keepError = true) }
         }
     }
 
-    private fun failed(e: Throwable) {
+    private fun show(light: Light) = _state.update { s -> s.copy(lights = s.lights.map { if (it.id == light.id) light else it }) }
+
+    private fun failed(e: Throwable, keepError: Boolean = false) {
         if (e is NeedsPasscode) prefs.edit().remove("schoolToken").apply()
-        _state.update { it.copy(loading = false, linked = token != null, error = e.message ?: "Couldn't reach the lights") }
+        _state.update {
+            val old = if (keepError) it.error else null
+            it.copy(loading = false, linked = token != null, error = old ?: e.message ?: "Couldn't reach the lights")
+        }
     }
 }
 
@@ -204,8 +229,8 @@ fun LightsScreen(vm: LightsViewModel = viewModel()) {
             Button(onClick = { vm.goodnight(false) }, enabled = !s.goodnightBusy) { Text("Goodnight") }
             Button(onClick = { vm.goodnight(true) }, enabled = !s.goodnightBusy) { Text("Goodnight (30s fade)") }
         }
-        s.goodnightMsg?.let { Text(it, color = Hub.Muted, fontSize = 13.sp) }
-        s.error?.let { Text(it, color = Hub.MemoInk, fontSize = 13.sp) }
+        s.goodnightMsg?.let { StatusText(it) }
+        s.error?.let { StatusText(it, Hub.MemoInk) }
         if (s.lights.isEmpty() && !s.loading && s.error == null) {
             Text("No lights yet. Add them in the Smart Life app, then come back here.", color = Hub.Muted, fontSize = 14.sp)
         }
@@ -304,7 +329,7 @@ private fun LightCard(light: Light, scenes: List<LightScene>, vm: LightsViewMode
                     val on = picked(light, c)
                     Box(
                         Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .then(if (on) Modifier.border(3.dp, Hub.Teal, CircleShape) else Modifier)
                             .padding(if (on) 6.dp else 3.dp)
                             .background(colorOf(c.hex), CircleShape)
@@ -350,7 +375,7 @@ fun LinkParents(prompt: String, action: String, error: String?, loading: Boolean
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth(),
         )
-        error?.let { Text(it, color = Hub.MemoInk, fontSize = 13.sp) }
+        error?.let { StatusText(it, Hub.MemoInk) }
         Button(onClick = { onLink(code) }, enabled = code.isNotBlank() && !loading) { Text(action) }
     }
 }

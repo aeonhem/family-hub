@@ -1,5 +1,8 @@
 package com.aeonhem.familyhub.ui
 
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,8 +19,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Check
@@ -32,24 +38,38 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.aeonhem.familyhub.data.Item
 import com.aeonhem.familyhub.data.Kind
 import com.aeonhem.familyhub.data.Weather
 import com.aeonhem.familyhub.data.WeatherSource
+import com.aeonhem.familyhub.data.alertsCardHidden
+import com.aeonhem.familyhub.data.choresFor
+import com.aeonhem.familyhub.data.dinnerDays
+import com.aeonhem.familyhub.data.memoDay
+import com.aeonhem.familyhub.data.tickedThisWeek
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -63,10 +83,9 @@ private val timeFmt = DateTimeFormatter.ofPattern("h:mma", Locale.ENGLISH)
 private fun LocalTime.pretty() = format(timeFmt).lowercase()
 private fun dayShort(d: LocalDate) = d.format(DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH))
 
-private val DEFAULT_DINNER_TIME: LocalTime = LocalTime.of(18, 0)
-
 // ---------- Today ----------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TodayScreen(s: HubState, vm: HubViewModel) {
     val today = LocalDate.now()
@@ -79,17 +98,17 @@ fun TodayScreen(s: HubState, vm: HubViewModel) {
             (if (it.allDay) it.endDate >= today else it.end > now)
     }.take(5)
     val memo = s.items.filter { it.kind == Kind.MEMO && it.date >= today.minusDays(7) }.maxByOrNull { it.start ?: it.date.atStartOfDay() }
-    var editing by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         WeatherCard(s.weather, s.weatherFailed)
-        if (s.me == "Julian" || s.me == "Sally") SchoolEmailsCard()
+        if (s.parent) SchoolEmailsCard()
 
         Column(
             Modifier
                 .fillMaxWidth()
                 .background(Hub.Teal, RoundedCornerShape(20.dp))
-                .clickable { editing = true }
+                .clickable(role = Role.Button) { editing = true }
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -109,7 +128,7 @@ fun TodayScreen(s: HubState, vm: HubViewModel) {
 
         HubCard {
             val done = chores.count { it.done }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Chores today", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text("$done of ${chores.size} done", fontSize = 13.sp, color = Hub.Muted)
             }
@@ -117,6 +136,8 @@ fun TodayScreen(s: HubState, vm: HubViewModel) {
             if (chores.isEmpty()) Text("Nothing to do today.", color = Hub.Muted, fontSize = 14.sp)
             chores.forEach { ChoreRow(it, today, onToggle = { vm.toggleChore(it) }) }
         }
+
+        MemoAlertsCard()
 
         if (comingUp.isNotEmpty()) {
             HubCard {
@@ -128,7 +149,7 @@ fun TodayScreen(s: HubState, vm: HubViewModel) {
                             e.covers(today) -> "Today"
                             else -> dayShort(e.date)
                         }
-                        Text(whenText, Modifier.width(60.dp), color = Hub.TealText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(whenText, Modifier.widthIn(min = 60.dp), color = Hub.TealText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Text(e.title, fontSize = 15.sp)
                     }
                 }
@@ -187,23 +208,17 @@ private fun WeatherCard(w: Weather?, failed: Boolean) {
 @Composable
 fun DinnerScreen(s: HubState, vm: HubViewModel) {
     val today = LocalDate.now()
-    val week = (0L..6L).map { today.with(DayOfWeek.MONDAY).plusDays(it) }
-    var editingDay by remember { mutableStateOf<LocalDate?>(null) }
+    val week = dinnerDays(today)
+    var editingDay by rememberSaveable { mutableStateOf<LocalDate?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (s.favourites.isNotEmpty()) {
             val tomorrow = today.plusDays(1)
-            val tomorrowDinner = s.items.firstOrNull { it.kind == Kind.DINNER && it.date == tomorrow }
-            Text("Favourites · tap to set tomorrow's dinner", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Hub.Muted)
+            Text("Favourites · tap to set ${dayShort(tomorrow)}'s dinner", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Hub.Muted)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 s.favourites.forEach { meal ->
                     AssistChip(
-                        onClick = {
-                            vm.saveDinner(
-                                tomorrowDinner, tomorrow,
-                                tomorrowDinner?.start?.toLocalTime() ?: DEFAULT_DINNER_TIME, meal, tomorrowDinner?.cook,
-                            )
-                        },
+                        onClick = { vm.setFavouriteDinner(tomorrow, meal) },
                         label = { Text(meal) },
                     )
                 }
@@ -216,12 +231,12 @@ fun DinnerScreen(s: HubState, vm: HubViewModel) {
                     .fillMaxWidth()
                     .background(Hub.Card, RoundedCornerShape(16.dp))
                     .then(if (day == today) Modifier.border(2.dp, Hub.Teal, RoundedCornerShape(16.dp)) else Modifier)
-                    .clickable { editingDay = day }
+                    .clickable(role = Role.Button) { editingDay = day }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Column(Modifier.width(44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.widthIn(min = 44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(dayShort(day).uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Hub.Muted)
                     Text(day.dayOfMonth.toString(), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
@@ -249,26 +264,30 @@ private fun DinnerDialog(
     day: LocalDate, existing: Item?, s: HubState, vm: HubViewModel, onDismiss: () -> Unit,
     onSave: (LocalDate, LocalTime, String, String?) -> Unit,
 ) {
-    var meal by remember { mutableStateOf(existing?.title ?: "") }
-    var cook by remember { mutableStateOf(existing?.cook) }
-    var time by remember { mutableStateOf(existing?.start?.toLocalTime() ?: DEFAULT_DINNER_TIME) }
+    var meal by rememberSaveable { mutableStateOf(existing?.title ?: "") }
+    var cook by rememberSaveable { mutableStateOf(existing?.cook) }
+    var time by rememberSaveable { mutableStateOf(existing?.start?.toLocalTime() ?: DEFAULT_DINNER_TIME) }
     val times = listOf(LocalTime.of(17, 30), LocalTime.of(18, 0), LocalTime.of(18, 30), LocalTime.of(19, 0))
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Dinner on ${day.format(DateTimeFormatter.ofPattern("EEEE d MMM", Locale.ENGLISH))}") },
+        title = { Text("Dinner on ${day.format(DAY_MEDIUM)}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Scrolls, or a small screen or large text would cut off the last choices.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(meal, { meal = it }, label = { Text("What's for dinner") }, singleLine = true)
                 if (meal.isNotBlank()) {
                     val name = meal.trim()
                     val ingredients = s.favouriteIngredients.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value.orEmpty()
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { vm.saveFavourite(name) }) { Text("+ Save as favourite") }
+                        // Without the parents' passcode it can't be saved, and only parents can enter that.
+                        if (s.parent || vm.linked) TextButton(onClick = { vm.saveFavourite(name) }) { Text("+ Save as favourite") }
                         if (ingredients.isNotEmpty()) {
                             TextButton(onClick = { vm.addIngredientsToShopping(name, ingredients) }) { Text("Add ingredients to shopping") }
                         }
                     }
                 }
+                // The snackbar is behind this dialog, so say it here too.
+                s.message?.let { StatusText(it) }
                 Text("Time", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Hub.Muted)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     (times + listOf(time)).distinct().sorted().forEach { t -> Pill(t.pretty(), time == t) { time = t } }
@@ -288,6 +307,7 @@ private fun DinnerDialog(
 
 // ---------- Chores ----------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChoresScreen(s: HubState, vm: HubViewModel) {
     val today = LocalDate.now()
@@ -297,35 +317,36 @@ fun ChoresScreen(s: HubState, vm: HubViewModel) {
     // Unticked chores from earlier days are cleared at midnight, so leave them out here too.
     val erlina = s.items.filter { it.kind == Kind.CHORE && !it.missed(today) && it.forWho.equals("Erlina", ignoreCase = true) }
     // Chores Erlina ticked herself this week, whoever they were for.
-    val ticked = s.items.count {
-        it.kind == Kind.CHORE && it.done && it.doneBy.equals("Erlina", ignoreCase = true) &&
-            it.date <= weekEnd && it.endDate >= weekStart
-    }
+    val ticked = tickedThisWeek(s.items, "Erlina", today)
     val chores = choresFor(s.items) { !it.missed(today) && it.date <= weekEnd && it.endDate >= weekStart }
     // One line per repeating chore, from its next open day.
     val repeating = s.items
         .filter { it.kind == Kind.CHORE && it.rrule != null && "UNTIL=" !in it.rrule.uppercase() && it.endDate >= today }
         .sortedBy { it.date }
         .distinctBy { it.eventId }
-    var adding by remember { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     var stopping by remember { mutableStateOf<Item?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         HubCard {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            // The count drops to its own line when large text leaves no room beside the title.
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Erlina's week", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("$ticked ticked", fontSize = 13.sp, color = Hub.Muted)
+                Text("$ticked ticked this week", fontSize = 13.sp, color = Hub.Muted)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 week.forEach { d ->
                     val dayChores = erlina.filter { it.date == d }
-                    val (bg, fg) = when {
-                        dayChores.isEmpty() || d > today -> Hub.Track to Hub.Muted
-                        dayChores.all { it.done } -> Hub.Orange to Color.White
-                        else -> Hub.OrangeSoft to Hub.OrangeInk
+                    val (bg, fg, said) = when {
+                        dayChores.isEmpty() || d > today -> Triple(Hub.Track, Hub.Muted, if (d > today) "still to come" else "no chores")
+                        dayChores.all { it.done } -> Triple(Hub.Orange, Color.White, "all done")
+                        else -> Triple(Hub.OrangeSoft, Hub.OrangeInk, "not all done")
                     }
+                    val dayName = d.format(DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH))
                     Box(
-                        Modifier.weight(1f).height(40.dp).background(bg, RoundedCornerShape(10.dp)),
+                        Modifier.weight(1f).heightIn(min = 40.dp).background(bg, RoundedCornerShape(10.dp))
+                            // The colour carries the meaning, so TalkBack needs it in words.
+                            .clearAndSetSemantics { contentDescription = "$dayName, $said" },
                         contentAlignment = Alignment.Center,
                     ) { Text(dayShort(d).take(1), color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                 }
@@ -384,15 +405,16 @@ private val REPEATS = listOf("Just once" to null, "Every day" to 1, "Every 2 day
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChoreDialog(today: LocalDate, onDismiss: () -> Unit, onSave: (LocalDate, String, String?, Int?) -> Unit) {
-    var title by remember { mutableStateOf("") }
-    var every by remember { mutableStateOf<Int?>(null) }
-    var who by remember { mutableStateOf<String?>("Erlina") }
-    var day by remember { mutableStateOf(today) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var every by rememberSaveable { mutableStateOf<Int?>(null) }
+    var who by rememberSaveable { mutableStateOf<String?>("Erlina") }
+    var day by rememberSaveable { mutableStateOf(today) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add a chore") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Scrolls, or a small screen or large text would cut off the last choices.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(title, { title = it }, label = { Text("Chore") }, singleLine = true)
                 Text("Who", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Hub.Muted)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -423,9 +445,9 @@ private fun ChoreDialog(today: LocalDate, onDismiss: () -> Unit, onSave: (LocalD
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MemosScreen(s: HubState, vm: HubViewModel) {
-    var body by remember { mutableStateOf("") }
-    var to by remember { mutableStateOf("Everyone") }
+fun MemosScreen(s: HubState, vm: HubViewModel, bodyState: MutableState<String>, toState: MutableState<String>) {
+    var body by bodyState
+    var to by toState
     val memos = s.items.filter { it.kind == Kind.MEMO }.sortedByDescending { it.start ?: it.date.atStartOfDay() }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -438,13 +460,14 @@ fun MemosScreen(s: HubState, vm: HubViewModel) {
                 (listOf("Everyone") + FAMILY.filter { it != s.me }).forEach { n -> Pill(n, to == n) { to = n } }
             }
             Button(
-                onClick = { vm.sendMemo(body.trim(), to); body = "" },
+                onClick = { vm.sendMemo(body.trim(), to) { body = "" } },
                 enabled = body.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Hub.Teal),
             ) { Text("Send to ${if (to == "Everyone") "everyone" else to}", fontWeight = FontWeight.Bold) }
         }
+        MemoAlertsCard()
         if (memos.isEmpty()) Text("No memos yet.", color = Hub.Muted, fontSize = 14.sp, modifier = Modifier.padding(4.dp))
         memos.forEach { m ->
             Column(
@@ -460,17 +483,51 @@ fun MemosScreen(s: HubState, vm: HubViewModel) {
 
 // ---------- Shared pieces ----------
 
-/** Chores matching [keep], open ones first, then by day. */
-private fun choresFor(items: List<Item>, keep: (Item) -> Boolean) =
-    items.filter { it.kind == Kind.CHORE && keep(it) }.sortedWith(compareBy({ it.done }, { it.date }, { it.title }))
+/** A short status or error line that TalkBack reads out when it changes. */
+@Composable
+internal fun StatusText(text: String, color: Color = Hub.Muted) {
+    Text(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = color, fontSize = 13.sp)
+}
+
+/** "Memo alerts are off", only while Android blocks them. "Not now" hides it for 30 days, like the web app. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MemoAlertsCard() {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("familyhub", Context.MODE_PRIVATE) }
+    var show by remember { mutableStateOf(false) }
+    // Checked every time the app comes to the front, so it goes away once they are on.
+    LifecycleResumeEffect(Unit) {
+        show = !NotificationManagerCompat.from(ctx).areNotificationsEnabled() &&
+            !alertsCardHidden(prefs.getLong("alertsHiddenAt", 0L), System.currentTimeMillis())
+        onPauseOrDispose { }
+    }
+    if (!show) return
+    Row(
+        Modifier.fillMaxWidth().background(Hub.MemoBg, RoundedCornerShape(20.dp)).padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Icons.Outlined.Campaign, null, tint = Hub.MemoInk)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Memo alerts are off", color = Hub.MemoInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("Get a notification when someone sends you a memo.", fontSize = 15.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    val page = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                    runCatching { ctx.startActivity(page) }
+                }) { Text("Turn on alerts") }
+                TextButton(onClick = {
+                    prefs.edit().putLong("alertsHiddenAt", System.currentTimeMillis()).apply()
+                    show = false
+                }) { Text("Not now", color = Hub.TealText) }
+            }
+        }
+    }
+}
 
 private fun memoMeta(m: Item, withTo: Boolean = false): String {
     val today = LocalDate.now()
-    val whenText = when {
-        m.date == today && m.start != null -> m.start.toLocalTime().pretty()
-        m.date == today.minusDays(1) -> "Yesterday"
-        else -> m.date.format(DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH))
-    }
+    val whenText = if (m.date == today && m.start != null) m.start.toLocalTime().pretty() else memoDay(m.date, today)
     val who = m.from ?: "Someone"
     val toText = m.forWho?.let { if (it.equals("Everyone", true) || it.equals("all", true)) "everyone" else it } ?: "everyone"
     return if (withTo) "$who to $toText · $whenText" else "$who, $whenText"
@@ -498,8 +555,8 @@ private fun ChoreRow(c: Item, today: LocalDate, showDay: Boolean = false, onTogg
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(role = Role.Checkbox, onClick = onToggle)
-            .semantics { contentDescription = (if (c.done) "Untick " else "Tick ") + c.title },
+            // TalkBack reads the text inside, then whether it's ticked.
+            .toggleable(value = c.done, role = Role.Checkbox, onValueChange = { onToggle() }),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -530,7 +587,7 @@ private fun ChoreRow(c: Item, today: LocalDate, showDay: Boolean = false, onTogg
 internal fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
     if (selected) {
         Button(
-            onClick = onClick, shape = RoundedCornerShape(18.dp),
+            onClick = onClick, modifier = Modifier.semantics { this.selected = true }, shape = RoundedCornerShape(18.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Hub.Teal),
         ) { Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
     } else {

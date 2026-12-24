@@ -2,10 +2,14 @@ package com.aeonhem.familyhub
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -62,11 +66,18 @@ class MainActivity : ComponentActivity() {
 
             val launcher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions(),
-            ) { vm.onPermission(granted(calendarPerms)) }
+            ) {
+                val allowed = granted(calendarPerms)
+                vm.onPermission(allowed)
+                // After two refusals Android answers no at once, without asking, and the button
+                // would seem to do nothing. A person takes longer, so then open the settings page.
+                val answeredItself = SystemClock.elapsedRealtime() - buttonTappedAt < 1_000L
+                if (!allowed && answeredItself && calendarPerms.none { shouldShowRequestPermissionRationale(it) }) openAppSettings()
+            }
 
             LaunchedEffect(Unit) {
                 if (granted(calendarPerms)) {
-                    vm.onPermission(true)
+                    if (!vm.state.value.hasPermission) vm.onPermission(true)
                     // Ask once for phones that granted calendar access before memos notified.
                     if (!granted(notifyPerms) && !prefs.getBoolean("askedNotify", false)) {
                         prefs.edit().putBoolean("askedNotify", true).apply()
@@ -79,14 +90,25 @@ class MainActivity : ComponentActivity() {
             }
 
             HubTheme {
-                FamilyHubApp(vm = vm, onRequestPermission = { launcher.launch(calendarPerms + notifyPerms) })
+                FamilyHubApp(vm = vm, onRequestPermission = {
+                    buttonTappedAt = SystemClock.elapsedRealtime()
+                    launcher.launch(calendarPerms + notifyPerms)
+                })
             }
         }
     }
 
+    private var buttonTappedAt = -1_000L // "Allow calendar access"
+
     override fun onResume() {
         super.onResume()
-        if (granted(calendarPerms)) vm.refresh()
+        if (!granted(calendarPerms)) return
+        // Access can be switched on in Android's settings while the app waits on its first screen.
+        if (vm.state.value.hasPermission) vm.refresh() else vm.onPermission(true)
+    }
+
+    private fun openAppSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
     }
 
     private fun granted(perms: Array<String>) = perms.all {

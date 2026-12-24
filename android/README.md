@@ -21,7 +21,8 @@ Google keeps calendar reminders per person, so the app itself notifies you
 when a memo arrives for you (or for everyone) from someone else. It checks
 whenever the phone's calendar changes, and every 15 minutes as a backup,
 including after a restart. If you said no to notifications, everything else
-still works; turn them on later in Android Settings > Apps > Family Hub.
+still works; turn them on later from the "Memo alerts are off" card on Today and
+Memos ("Not now" hides it for 30 days) or in Android Settings > Apps > Family Hub.
 The first check after installing only notes the memos already there, so
 older ones don't all pop up at once.
 

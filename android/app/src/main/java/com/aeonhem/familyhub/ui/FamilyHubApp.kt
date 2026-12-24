@@ -1,15 +1,22 @@
 package com.aeonhem.familyhub.ui
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import com.aeonhem.familyhub.data.RecentTabs
+import com.aeonhem.familyhub.data.TabBar
+import com.aeonhem.familyhub.data.personNeedsPasscode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +33,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -53,24 +61,33 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private enum class Tab(val label: String, val heading: String, val icon: ImageVector, val parentsOnly: Boolean = false) {
     TODAY("Today", "Today", Icons.Outlined.Today),
-    DINNER("Dinner", "Dinner this week", Icons.Outlined.Restaurant),
+    DINNER("Dinner", "Dinner, next 7 days", Icons.Outlined.Restaurant),
     CHORES("Chores", "Chores", Icons.Outlined.TaskAlt),
     MEMOS("Memos", "Memos", Icons.Outlined.Campaign),
     SHOPPING("Shopping", "Shopping", Icons.Outlined.ShoppingCart, parentsOnly = true),
@@ -81,17 +98,16 @@ private enum class Tab(val label: String, val heading: String, val icon: ImageVe
 @Composable
 fun FamilyHubApp(vm: HubViewModel, onRequestPermission: () -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
+    val saved = rememberSaveableStateHolder()
     when {
         !s.hasPermission -> SetupScreen(
             "Family Hub needs your calendar",
             "Dinner, chores and memos live on the Family Google Calendar, so the app needs permission to read and add events.",
         ) { Button(onClick = onRequestPermission) { Text("Allow calendar access") } }
 
-        s.me == null -> SetupScreen("Who's using this phone?", "Memos and ticked chores will be signed with your name.") {
-            FAMILY.forEach { name -> PickRow(name) { vm.setMe(name) } }
-        }
+        s.me == null || s.pickingPerson -> PersonScreen(vm, s)
 
-        s.calendar == null -> SetupScreen(
+        s.calendar == null || s.pickingCalendar -> SetupScreen(
             "Pick the Family calendar",
             when {
                 s.calendars.isEmpty() -> "No calendars found. Check Google Calendar is syncing on this phone."
@@ -100,32 +116,67 @@ fun FamilyHubApp(vm: HubViewModel, onRequestPermission: () -> Unit) {
                     "(Google app > Manage your Google Account > People & sharing > Family group), then reopen the app."
             },
         ) {
+            BackHandler(enabled = s.calendar != null) { vm.keepCalendar() }
             s.calendars.filter { it.canWrite || it.isGoogleFamily }.sortedByDescending { it.familyRank }.forEach { cal ->
                 PickRow("${cal.name}\n${cal.accountName.ifBlank { cal.ownerAccount }}") { vm.chooseCalendar(cal) }
             }
+            val current = s.calendar
+            if (current != null) TextButton(onClick = { vm.keepCalendar() }) { Text("Keep using ${current.name}", color = Hub.TealText) }
+            else Button(onClick = { vm.onPermission(true) }) { Text("Check again") }
         }
 
-        else -> MainScaffold(vm, s)
+        // Keeps the open tab and a half-written memo, per person, while a picker above is showing.
+        else -> saved.SaveableStateProvider("main ${s.me}") { MainScaffold(vm, s) }
     }
 }
 
-/** A big bottom-bar button: the bar scrolls sideways when they do not all fit. */
+/** "Who's using this phone?", the first time and from Change person in Settings. */
 @Composable
-private fun TabButton(t: Tab, selected: Boolean, onClick: () -> Unit) {
+private fun PersonScreen(vm: HubViewModel, s: HubState) {
+    var asking by rememberSaveable { mutableStateOf<String?>(null) } // the parent waiting on the passcode
+    var error by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    BackHandler(enabled = s.me != null) { if (asking != null) asking = null else vm.keepPerson() }
+    SetupScreen("Who's using this phone?", "Memos and ticked chores will be signed with your name.") {
+        FAMILY.forEach { name ->
+            PickRow(name) {
+                error = null
+                if (personNeedsPasscode(s.me, name, vm.linked)) asking = name else vm.setMe(name)
+            }
+        }
+        asking?.let { name ->
+            LinkParents("Enter the parents' passcode to use this phone as $name.", "Continue", error, checking) { code ->
+                scope.launch {
+                    checking = true
+                    error = null
+                    vm.checkPasscode(code).onSuccess { vm.setMe(name) }
+                        .onFailure { error = it.message ?: "Couldn't check the passcode" }
+                    checking = false
+                }
+            }
+        }
+        s.me?.let { me -> TextButton(onClick = { vm.keepPerson() }) { Text("Stay as $me", color = Hub.TealText) } }
+    }
+}
+
+/** One bottom-bar button, [width] wide. [TabBar] works out the sizes. */
+@Composable
+private fun TabButton(t: Tab, selected: Boolean, width: Dp, labelSize: TextUnit, onClick: () -> Unit) {
     Column(
-        Modifier.width(92.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.width(width).clip(RoundedCornerShape(16.dp))
             .semantics { this.selected = selected }
             .clickable(role = Role.Tab, onClick = onClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(width = 72.dp, height = 44.dp).clip(RoundedCornerShape(22.dp))
+            Modifier.widthIn(max = 72.dp).fillMaxWidth().height(44.dp).clip(RoundedCornerShape(22.dp))
                 .background(if (selected) Hub.TealSoft else Color.Transparent),
             contentAlignment = Alignment.Center,
         ) { Icon(t.icon, contentDescription = null, tint = if (selected) Hub.Teal else Hub.Muted, modifier = Modifier.size(30.dp)) }
         Text(
-            t.label, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1,
+            t.label, fontWeight = FontWeight.Bold, fontSize = labelSize, maxLines = 1, softWrap = false,
             color = if (selected) Hub.TealText else Hub.Muted, modifier = Modifier.padding(top = 4.dp),
         )
     }
@@ -133,7 +184,7 @@ private fun TabButton(t: Tab, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun MainScaffold(vm: HubViewModel, s: HubState) {
-    val parent = s.me == "Julian" || s.me == "Sally"
+    val parent = s.parent
     val tabs = Tab.entries.filter { parent || !it.parentsOnly }
     // Each person's 3 most recent tabs go first. The order is worked out once
     // when the app opens, so the buttons do not jump while someone taps them.
@@ -147,10 +198,19 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
     var tab by rememberSaveable(s.me) { mutableStateOf(RecentTabs.start(ordered, Tab.TODAY)) }
     if (tab !in tabs) tab = RecentTabs.start(ordered, Tab.TODAY)
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
-    if (settingsOpen) SettingsDialog(vm, onDismiss = { settingsOpen = false })
+    if (settingsOpen) SettingsDialog(vm, s.me ?: "", onDismiss = { settingsOpen = false })
+    // Kept here, not on the Memos tab, so a half-written memo survives a look at another tab.
+    val memoBody = rememberSaveable(s.me) { mutableStateOf("") }
+    val memoTo = rememberSaveable(s.me) { mutableStateOf("Everyone") }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(s.error) {
-        s.error?.let { snackbar.showSnackbar(it); vm.clearError() }
+        // Longer than a "saved" message, and it can be closed: a missed one looks like a save that worked.
+        s.error?.let {
+            snackbar.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Long)
+            vm.clearError()
+        }
     }
     LaunchedEffect(s.message) {
         s.message?.let { snackbar.showSnackbar(it); vm.clearMessage() }
@@ -160,17 +220,21 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             Surface(color = Hub.Card, shadowElevation = 3.dp) {
-                Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    ordered.forEach { t ->
-                        TabButton(t, selected = tab == t) {
-                            tab = t
-                            val recent = prefs.getString(recentKey, null)?.split(',').orEmpty()
-                            prefs.edit().putString(recentKey, RecentTabs.used(recent, t.name).joinToString(",")).apply()
+                BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 2.dp, vertical = 10.dp)) {
+                    val fontScale = LocalDensity.current.fontScale
+                    val longest = ordered.maxOf { it.label.length }
+                    val width = TabBar.width(maxWidth.value, ordered.size, longest, fontScale)
+                    val labelSize = TabBar.labelSp(width, longest, fontScale).sp
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        ordered.forEach { t ->
+                            TabButton(t, selected = tab == t, width.dp, labelSize) {
+                                tab = t
+                                val recent = prefs.getString(recentKey, null)?.split(',').orEmpty()
+                                prefs.edit().putString(recentKey, RecentTabs.used(recent, t.name).joinToString(",")).apply()
+                                // Each tab opens at its top, with fresh items, like the web app.
+                                scope.launch { listState.scrollToItem(0) }
+                                vm.refreshIfStale()
+                            }
                         }
                     }
                 }
@@ -179,6 +243,7 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
+            state = listState,
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -186,17 +251,30 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
                 Row(Modifier.padding(start = 4.dp, top = 24.dp, bottom = 2.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM")),
+                            LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)),
                             color = Hub.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                         )
-                        Text(tab.heading, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Hub.Ink)
+                        Text(
+                            tab.heading, Modifier.semantics { heading() },
+                            fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Hub.Ink,
+                        )
                         s.calendar?.let { cal ->
                             // Shows which calendar this phone reads, and is the way to change it.
-                            Text(
-                                "${cal.name} · ${cal.accountName} · change",
-                                modifier = Modifier.clickable { vm.changeCalendar() }.padding(top = 2.dp),
-                                color = Hub.Muted, fontSize = 12.sp,
-                            )
+                            Row(
+                                Modifier.heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button, onClickLabel = "change the calendar") { vm.changeCalendar() },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "${cal.name} · ${cal.accountName}", Modifier.weight(1f, fill = false),
+                                    color = Hub.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "Change", color = Hub.TealText, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                    textDecoration = TextDecoration.Underline,
+                                )
+                            }
                         }
                     }
                     if (parent) VoiceButton(s.me ?: "")
@@ -209,7 +287,7 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
                 Tab.TODAY -> item { TodayScreen(s, vm) }
                 Tab.DINNER -> item { DinnerScreen(s, vm) }
                 Tab.CHORES -> item { ChoresScreen(s, vm) }
-                Tab.MEMOS -> item { MemosScreen(s, vm) }
+                Tab.MEMOS -> item { MemosScreen(s, vm, memoBody, memoTo) }
                 Tab.SHOPPING -> item { ShoppingScreen() }
                 Tab.LIGHTS -> item { LightsScreen() }
                 Tab.MAP -> item { MapScreen(s.me) }
@@ -219,12 +297,17 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
 }
 
 @Composable
-private fun SettingsDialog(vm: HubViewModel, onDismiss: () -> Unit) {
+private fun SettingsDialog(vm: HubViewModel, me: String, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Settings") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Person", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Hub.Muted)
+                Text("Using Family Hub as $me", fontSize = 16.sp)
+                TextButton(onClick = { onDismiss(); vm.changePerson() }) {
+                    Text("Change person", color = Hub.TealText, fontWeight = FontWeight.Bold)
+                }
                 Text("Theme", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Hub.Muted)
                 Palette.entries.forEach { p ->
                     val picked = Hub.palette == p
@@ -278,7 +361,7 @@ private fun PickRow(label: String, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .background(Hub.Card, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(18.dp),
         fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Hub.Ink,
     )

@@ -8,11 +8,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -37,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -47,6 +52,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.aeonhem.familyhub.data.InFlight
 import com.aeonhem.familyhub.data.NeedsPasscode
 import com.aeonhem.familyhub.data.SchoolEmail
 import com.aeonhem.familyhub.data.SchoolMailClient
@@ -56,6 +62,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -83,14 +91,15 @@ class SchoolViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(SchoolState(linked = token != null))
     val state: StateFlow<SchoolState> = _state
 
-    fun refresh() {
+    /** [keepError] leaves a failed swipe's message up; reloading would wipe it before anyone read it. */
+    fun refresh(keepError: Boolean = false) {
         val t = token ?: return
         viewModelScope.launch {
             _state.update { it.copy(linked = true, loading = true) }
             val result = withContext(Dispatchers.IO) { runCatching { client.inbox(t) } }
             result.onSuccess { inbox ->
-                _state.update { it.copy(loading = false, new = inbox.new, seen = inbox.seen, error = null) }
-            }.onFailure { failed(it) }
+                _state.update { it.copy(loading = false, new = inbox.new, seen = inbox.seen, error = if (keepError) it.error else null) }
+            }.onFailure { failed(it, keepError) }
         }
     }
 
@@ -111,21 +120,32 @@ class SchoolViewModel(app: Application) : AndroidViewModel(app) {
     fun setSeen(email: SchoolEmail, seen: Boolean) {
         val t = token ?: return
         // Move it straight away; the server write follows.
-        _state.update { s ->
-            val moved = email.copy(seen = seen)
-            if (seen) s.copy(new = s.new - email, seen = (listOf(moved) + s.seen).sortedByDescending { it.date.atTime(it.time) })
-            else s.copy(seen = s.seen - email, new = (listOf(moved) + s.new).sortedByDescending { it.date.atTime(it.time) })
-        }
+        inFlight.start(email.id, email)
+        move(email, seen)
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { client.setSeen(t, email.id, seen) } }
-            result.onFailure { failed(it); refresh() }
+            val result = sends.withLock { withContext(Dispatchers.IO) { runCatching { client.setSeen(t, email.id, seen) } } }
+            val real = inFlight.finish(email.id, email.copy(seen = seen), result.isSuccess)
+            // Move it back here too: with no internet the reload fails as well.
+            result.onFailure { move(real, real.seen); failed(it); refresh(keepError = true) }
         }
     }
 
-    private fun failed(e: Throwable) {
+    private val sends = Mutex() // quick taps reach the server in the order they were made
+    private val inFlight = InFlight<SchoolEmail>()
+
+    private fun move(email: SchoolEmail, seen: Boolean) = _state.update { s ->
+        val new = s.new.filter { it.id != email.id }
+        val old = s.seen.filter { it.id != email.id }
+        val moved = listOf(email.copy(seen = seen))
+        if (seen) s.copy(new = new, seen = (moved + old).sortedByDescending { it.date.atTime(it.time) })
+        else s.copy(seen = old, new = (moved + new).sortedByDescending { it.date.atTime(it.time) })
+    }
+
+    private fun failed(e: Throwable, keepError: Boolean = false) {
         if (e is NeedsPasscode) token = null
         _state.update {
-            it.copy(loading = false, linked = token != null, error = e.message ?: "Couldn't load school emails")
+            val old = if (keepError) it.error else null
+            it.copy(loading = false, linked = token != null, error = old ?: e.message ?: "Couldn't load school emails")
         }
     }
 }
@@ -164,6 +184,7 @@ fun SchoolEmailsCard(vm: SchoolViewModel = viewModel()) {
                 Text(
                     when {
                         s.loading && s.new.isEmpty() -> "Checking…"
+                        s.error != null && s.new.isEmpty() -> "Couldn't check"
                         s.new.isEmpty() -> "All seen"
                         else -> "${s.new.size} new"
                     },
@@ -179,18 +200,21 @@ fun SchoolEmailsCard(vm: SchoolViewModel = viewModel()) {
 @Composable
 private fun SchoolLists(s: SchoolState, vm: SchoolViewModel) {
     var showSeen by rememberSaveable { mutableStateOf(false) }
-    s.error?.let { Text(it, color = Hub.MemoInk, fontSize = 13.sp, modifier = Modifier.clickable { vm.refresh() }) }
+    s.error?.let {
+        StatusText(it, Hub.MemoInk)
+        TextButton(onClick = { vm.refresh() }, enabled = !s.loading) { Text("Try again", color = Hub.TealText) }
+    }
     if (s.new.isEmpty() && !s.loading && s.error == null) {
         Text("Nothing new from school.", color = Hub.Muted, fontSize = 14.sp)
     }
-    if (s.new.isNotEmpty()) Text("Swipe an email away once you've read it.", color = Hub.Muted, fontSize = 12.sp)
+    if (s.new.isNotEmpty()) Text("Swipe an email away once you've read it, or tap it for Mark as seen.", color = Hub.Muted, fontSize = 12.sp)
     s.new.forEach { e -> key(e.id) { SwipeEmail(e, onSwiped = { vm.setSeen(e, true) }) } }
 
     if (s.seen.isNotEmpty()) {
         Text(
             (if (showSeen) "Hide seen" else "Seen (${s.seen.size})"),
-            modifier = Modifier.clickable { showSeen = !showSeen }.padding(vertical = 2.dp),
-            color = Hub.Teal, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.clickable(role = Role.Button) { showSeen = !showSeen }.heightIn(min = 48.dp).wrapContentHeight(),
+            color = Hub.TealText, fontSize = 14.sp, fontWeight = FontWeight.Bold,
         )
         if (showSeen) {
             s.seen.forEach { e ->
@@ -224,10 +248,12 @@ private fun SwipeEmail(e: SchoolEmail, onSwiped: () -> Unit) {
             }
         },
     ) {
-        EmailBody(e, faded = false)
+        // A button too, for TalkBack and for anyone who finds swiping hard.
+        EmailBody(e, faded = false) { TextButton(onClick = onSwiped) { Text("Mark as seen") } }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EmailBody(e: SchoolEmail, faded: Boolean, actions: @Composable () -> Unit = {}) {
     var open by rememberSaveable(e.id) { mutableStateOf(false) }
@@ -245,7 +271,7 @@ private fun EmailBody(e: SchoolEmail, faded: Boolean, actions: @Composable () ->
         Text(e.subject, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Hub.Ink)
         Text(if (open) e.body else e.summary, fontSize = 14.sp, color = if (faded) Hub.Muted else Hub.Ink)
         if (open) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (e.link.isNotBlank()) TextButton(onClick = { uri.openUri(e.link) }) { Text("Open in Gmail") }
                 actions()
             }
@@ -268,6 +294,6 @@ private fun LinkSchool(s: SchoolState, vm: SchoolViewModel) {
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         modifier = Modifier.fillMaxWidth(),
     )
-    s.error?.let { Text(it, color = Hub.MemoInk, fontSize = 13.sp) }
+    s.error?.let { StatusText(it, Hub.MemoInk) }
     Button(onClick = { vm.link(code) }, enabled = code.isNotBlank() && !s.loading) { Text("Show school emails") }
 }

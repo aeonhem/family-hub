@@ -35,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -202,10 +204,10 @@ fun MapScreen(me: String?, vm: MapViewModel = viewModel()) {
                 s.error, s.loading, vm::link)
             return@Column
         }
-        s.error?.let { Text(it, color = Hub.MemoInk, fontSize = 13.sp) }
+        s.error?.let { StatusText(it, Hub.MemoInk) }
         FamilyMap(s.people)
         Text("Map © OpenStreetMap contributors", color = Hub.Muted, fontSize = 11.sp)
-        if (s.people.isEmpty() && !s.loading) {
+        if (s.people.isEmpty() && !s.loading && s.error == null) {
             Text("Nobody is sharing their location yet.", color = Hub.Muted, fontSize = 14.sp)
         }
         s.people.forEach { PersonRow(it, s.serverNow) }
@@ -265,6 +267,7 @@ private fun ShareCard(me: String?, s: MapState, ctx: Context, startSharing: () -
             Switch(
                 checked = s.sharing,
                 onCheckedChange = { if (it) startSharing() else vm.turnOff() },
+                modifier = Modifier.semantics { contentDescription = "Share my location" },
                 colors = SwitchDefaults.colors(checkedTrackColor = Hub.Teal),
             )
         }

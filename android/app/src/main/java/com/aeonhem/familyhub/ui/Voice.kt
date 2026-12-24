@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.AlertDialog
@@ -32,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -201,7 +205,7 @@ private fun LiveVoiceDialog(
         onDismissRequest = { session?.end(); onClose() },
         title = { Text(if (muted) "Live TV Voice (Muted)" else "Live TV Voice", fontSize = 16.sp, fontWeight = FontWeight.Medium) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(status, fontSize = 14.sp, color = Hub.Muted)
                 if (transcript.isNotBlank()) {
                     Text(transcript.takeLast(600), fontSize = 15.sp)
@@ -214,9 +218,10 @@ private fun LiveVoiceDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("Auto-mute while TV talks", fontSize = 13.sp)
+                    Text("Auto-mute while TV talks", Modifier.weight(1f), fontSize = 13.sp)
                     Switch(
                         checked = autoMute,
+                        modifier = Modifier.semantics { contentDescription = "Auto-mute while TV talks" },
                         onCheckedChange = { on ->
                             autoMute = on
                             prefs.edit().putBoolean("liveVoiceAutoMute", on).apply()
@@ -312,7 +317,7 @@ private fun TalkDialog(
         onDismissRequest = onClose,
         title = { Text("\"$heard\"", fontSize = 16.sp, fontWeight = FontWeight.Medium) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val r = result
                 Text(r?.reply ?: line, fontSize = 15.sp)
                 r?.actionSummary?.takeIf { it.isNotBlank() }?.let { Text(it, color = Hub.Muted, fontSize = 13.sp) }

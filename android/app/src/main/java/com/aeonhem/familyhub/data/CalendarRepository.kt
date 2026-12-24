@@ -9,6 +9,7 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -225,7 +226,7 @@ class CalendarRepository(private val resolver: ContentResolver) {
         val uri = ContentUris.withAppendedId(Events.CONTENT_URI, item.eventId)
         val firstDay = Instant.ofEpochMilli(item.seriesStart).atZone(ZoneOffset.UTC).toLocalDate()
         if (firstDay > today) {
-            resolver.delete(uri, null, null)
+            mustSave(resolver.delete(uri, null, null) > 0)
         } else {
             val rule = item.rrule ?: return
             // Send the series' own times with the new rule so the phone's
@@ -241,7 +242,7 @@ class CalendarRepository(private val resolver: ContentResolver) {
                     }
                 }
             values.put(Events.RRULE, Item.endRuleOn(rule, today))
-            resolver.update(uri, values, null, null)
+            mustSave(resolver.update(uri, values, null, null) > 0)
         }
         requestSync(cal)
     }
@@ -264,10 +265,15 @@ class CalendarRepository(private val resolver: ContentResolver) {
     private fun updateOccurrence(item: Item, values: ContentValues) {
         if (item.recurring) {
             values.put(Events.ORIGINAL_INSTANCE_TIME, item.begin)
-            resolver.insert(ContentUris.withAppendedId(Events.CONTENT_EXCEPTION_URI, item.eventId), values)
+            mustSave(resolver.insert(ContentUris.withAppendedId(Events.CONTENT_EXCEPTION_URI, item.eventId), values) != null)
         } else {
-            resolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, item.eventId), values, null, null)
+            mustSave(resolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, item.eventId), values, null, null) > 0)
         }
+    }
+
+    /** The phone's calendar can refuse a change without an error, e.g. for an event deleted meanwhile. Never call that saved. */
+    private fun mustSave(saved: Boolean) {
+        if (!saved) throw IOException("The calendar didn't save the change")
     }
 
     /**
@@ -286,7 +292,7 @@ class CalendarRepository(private val resolver: ContentResolver) {
     private fun insertEvent(
         cal: CalendarInfo, title: String, description: String,
         start: Long, end: Long, allDay: Boolean, rrule: String? = null,
-    ): Long? {
+    ) {
         val values = ContentValues().apply {
             put(Events.CALENDAR_ID, cal.id)
             put(Events.TITLE, title)
@@ -302,9 +308,8 @@ class CalendarRepository(private val resolver: ContentResolver) {
             put(Events.ALL_DAY, if (allDay) 1 else 0)
             put(Events.EVENT_TIMEZONE, if (allDay) "UTC" else zone.id)
         }
-        val id = resolver.insert(Events.CONTENT_URI, values)?.lastPathSegment?.toLongOrNull()
+        mustSave(resolver.insert(Events.CONTENT_URI, values) != null)
         requestSync(cal)
-        return id
     }
 
     /** Ask Google's sync adapter to push the change now instead of eventually. */
