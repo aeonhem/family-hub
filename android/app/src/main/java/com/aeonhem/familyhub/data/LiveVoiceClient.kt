@@ -14,7 +14,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-const val LIVE_VOICE_WS_URL = "ws://192.168.20.6:8092/voice-live"
+const val LIVE_VOICE_WS_URL = "ws://192.168.20.105:8092/voice-live"
 private const val SAMPLE_RATE = 16000
 private const val CHUNK_BYTES = 640 // 20 ms of 16 kHz, 16-bit mono PCM
 
