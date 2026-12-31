@@ -2,6 +2,8 @@ package com.aeonhem.familyhub.ui
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,6 +16,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.input.pointer.pointerInput
 import com.aeonhem.familyhub.data.RecentTabs
 import com.aeonhem.familyhub.data.TabBar
 import com.aeonhem.familyhub.data.personNeedsPasscode
@@ -84,8 +88,9 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 
-private enum class Tab(val label: String, val heading: String, val icon: ImageVector, val parentsOnly: Boolean = false) {
+internal enum class Tab(val label: String, val heading: String, val icon: ImageVector, val parentsOnly: Boolean = false) {
     TODAY("Today", "Today", Icons.Outlined.Today),
     DINNER("Dinner", "Dinner, next 7 days", Icons.Outlined.Restaurant),
     CHORES("Chores", "Chores", Icons.Outlined.TaskAlt),
@@ -93,6 +98,36 @@ private enum class Tab(val label: String, val heading: String, val icon: ImageVe
     SHOPPING("Shopping", "Shopping", Icons.Outlined.ShoppingCart, parentsOnly = true),
     LIGHTS("Lights", "Lights", Icons.Outlined.Lightbulb, parentsOnly = true),
     MAP("Map", "Where everyone is", Icons.Outlined.Place, parentsOnly = true),
+}
+
+internal fun swipeTab(ordered: List<Tab>, current: Tab, dxDp: Float, dyDp: Float): Tab {
+    if (current == Tab.MAP || abs(dxDp) < 72f || abs(dxDp) <= abs(dyDp) * 1.5f) return current
+    val index = ordered.indexOf(current)
+    if (index < 0) return current
+    return ordered.getOrNull(index + (if (dxDp < 0) 1 else -1)) ?: current
+}
+
+private fun Modifier.tabSwipes(ordered: List<Tab>, tab: Tab, select: (Tab) -> Unit): Modifier {
+    if (tab == Tab.MAP) return this
+    return pointerInput(ordered, tab) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            while (true) {
+                // Main pass runs after child controls. Leave slider drags and scrolling to them.
+                val change = awaitPointerEvent().changes.singleOrNull() ?: return@awaitEachGesture
+                if (change.id != down.id || change.isConsumed) return@awaitEachGesture
+                val delta = change.position - down.position
+                if (abs(delta.y) > maxOf(viewConfiguration.touchSlop, abs(delta.x))) return@awaitEachGesture
+                if (!change.pressed) {
+                    val next = swipeTab(ordered, tab, delta.x / density, delta.y / density)
+                    if (next != tab) select(next)
+                    return@awaitEachGesture
+                }
+                // Cancel a pending button click when a horizontal drag takes over.
+                if (abs(delta.x) > maxOf(viewConfiguration.touchSlop, 1.5f * abs(delta.y))) change.consume()
+            }
+        }
+    }
 }
 
 @Composable
@@ -205,6 +240,13 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    fun selectTab(next: Tab) {
+        tab = next
+        val recent = prefs.getString(recentKey, null)?.split(',').orEmpty()
+        prefs.edit().putString(recentKey, RecentTabs.used(recent, next.name).joinToString(",")).apply()
+        scope.launch { listState.scrollToItem(0) }
+        vm.refreshIfStale()
+    }
     LaunchedEffect(s.error) {
         // Longer than a "saved" message, and it can be closed: a missed one looks like a save that worked.
         s.error?.let {
@@ -232,22 +274,18 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
                     val labelSize = TabBar.labelSp(width, longest, fontScale).sp
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
                         ordered.forEach { t ->
-                            TabButton(t, selected = tab == t, width.dp, labelSize) {
-                                tab = t
-                                val recent = prefs.getString(recentKey, null)?.split(',').orEmpty()
-                                prefs.edit().putString(recentKey, RecentTabs.used(recent, t.name).joinToString(",")).apply()
-                                // Each tab opens at its top, with fresh items, like the web app.
-                                scope.launch { listState.scrollToItem(0) }
-                                vm.refreshIfStale()
-                            }
+                            TabButton(t, selected = tab == t, width.dp, labelSize) { selectTab(t) }
                         }
                     }
                 }
             }
         },
     ) { padding ->
+        // Material dialogs and modal sheets have their own window.
+        val canSwipe = !settingsOpen && LocalWindowInfo.current.isWindowFocused
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier.fillMaxSize().padding(padding)
+                .then(if (canSwipe) Modifier.tabSwipes(ordered, tab, ::selectTab) else Modifier),
             state = listState,
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),

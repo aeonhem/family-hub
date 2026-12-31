@@ -443,11 +443,27 @@ private fun ChoreDialog(today: LocalDate, onDismiss: () -> Unit, onSave: (LocalD
 
 // ---------- Memos ----------
 
+internal fun needsEveryoneConfirm(to: String) = to.equals("Everyone", ignoreCase = true)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MemosScreen(s: HubState, vm: HubViewModel, bodyState: MutableState<String>, toState: MutableState<String>) {
     var body by bodyState
     var to by toState
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    fun send() {
+        confirming = false
+        vm.sendMemo(body.trim(), to) { body = "" }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Send to everyone?") },
+            text = { Text("This will send a notification to everyone in the family.") },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { send() }) { Text("Send to everyone") } },
+        )
+    }
     val memos = s.items.filter { it.kind == Kind.MEMO }.sortedByDescending { it.start ?: it.date.atStartOfDay() }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -460,7 +476,7 @@ fun MemosScreen(s: HubState, vm: HubViewModel, bodyState: MutableState<String>, 
                 (listOf("Everyone") + FAMILY.filter { it != s.me }).forEach { n -> Pill(n, to == n) { to = n } }
             }
             Button(
-                onClick = { vm.sendMemo(body.trim(), to) { body = "" } },
+                onClick = { if (needsEveryoneConfirm(to)) confirming = true else send() },
                 enabled = body.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(14.dp),

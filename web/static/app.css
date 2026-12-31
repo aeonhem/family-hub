@@ -372,6 +372,8 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .dialog h2 { margin: 0; font-size: 24px; font-weight: 400; }
 .dialog .body { display: flex; flex-direction: column; gap: 12px; }
 .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+.memo-confirm .actions { flex-wrap: wrap; }
+.memo-confirm .btn { white-space: normal; height: auto; min-height: 48px; }
 
 .theme-row {
   display: flex; align-items: center; gap: 14px;

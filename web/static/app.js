@@ -340,7 +340,8 @@ function mainScreen() {
   if (S.tab === 'lights') body = lightsTab();
   else if (S.tab === 'shopping') body = shoppingTab();
   else if (S.loaded) body = { today: todayTab, dinner: dinnerTab, chores: choresTab, memos: memosTab }[S.tab]();
-  return `<main class="main">
+  const inert = S.dialog?.type === 'confirm-memo' ? ' inert' : '';
+  return `<main class="main"${inert}>
     <header class="header">
       <div class="titles">
         <div class="date">${S.today ? D.long(S.today) : '&nbsp;'}</div>
@@ -350,7 +351,7 @@ function mainScreen() {
     </header>
     ${body}
   </main>
-  <nav class="nav">${navTabs().map((t) => `
+  <nav class="nav"${inert}>${navTabs().map((t) => `
     <button data-action="tab" data-tab="${t.id}" ${t.id === S.tab ? 'aria-current="page"' : ''}>
       <span class="pill-ind">${svg(t.icon)}</span>${t.label}
     </button>`).join('')}
@@ -676,6 +677,16 @@ function pill(label, selected, action, value = label) {
 
 function dialogHtml() {
   const d = S.dialog;
+  if (d.type === 'confirm-memo') {
+    return `<div class="scrim" data-action="close-dialog"><div class="dialog memo-confirm" role="dialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="memo-warning">
+      <h2 id="dlg-title">Send to everyone?</h2>
+      <div id="memo-warning">This will send a notification to everyone in the family.</div>
+      <div class="actions">
+        <button class="btn-text" data-action="close-dialog">Cancel</button>
+        <button class="btn" data-action="confirm-memo">Send to everyone</button>
+      </div>
+    </div></div>`;
+  }
   if (d.type === 'settings') {
     return `<div class="scrim" data-action="close-dialog"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
       <h2 id="dlg-title">Settings</h2>
@@ -763,6 +774,23 @@ function noteTab(id) {
 
 // ---------- actions ----------
 
+function sendMemo() {
+  const body = S.memoBody.trim();
+  if (!body) return;
+  const to = S.memoTo;
+  S.memoBody = ''; render();
+  write('/api/memos', { body, to, from: S.me }, `Sent to ${isEveryone(to) ? 'everyone' : to}`);
+}
+
+function selectTab(id) {
+  S.tab = id;
+  noteTab(id);
+  history.replaceState(null, '', '/');
+  render(); window.scrollTo(0, 0);
+  loadLights(); loadShopping();
+  if (!S.dialog && Date.now() - lastRefresh > 5000) refresh();
+}
+
 const actions = {
   focus(el) {
     const day = S.today;
@@ -774,14 +802,7 @@ const actions = {
     write('/api/focus', { day, focused }, focused === null ? 'Cleared' : focused ? 'Marked Focused' : 'Marked Not focused');
   },
 
-  tab(el) {
-    S.tab = el.dataset.tab;
-    noteTab(S.tab);
-    history.replaceState(null, '', '/');
-    render(); window.scrollTo(0, 0);
-    loadLights(); loadShopping();
-    if (!S.dialog && Date.now() - lastRefresh > 5000) refresh();
-  },
+  tab(el) { selectTab(el.dataset.tab); },
 
   'shop-add'() {
     const name = S.shopName.trim(), note = S.shopNote.trim(), urgent = S.shopUrgent;
@@ -902,10 +923,16 @@ const actions = {
 
   'memo-to'(el) { S.memoTo = el.dataset.value; render(); },
   'send-memo'() {
-    const body = S.memoBody.trim();
-    if (!body) return;
-    S.memoBody = ''; render();
-    write('/api/memos', { body, to: S.memoTo, from: S.me }, `Sent to ${S.memoTo === 'Everyone' ? 'everyone' : S.memoTo}`);
+    if (!S.memoBody.trim() || S.dialog) return;
+    if (!isEveryone(S.memoTo)) return sendMemo();
+    S.dialog = { type: 'confirm-memo' };
+    render();
+    document.querySelector('.memo-confirm .btn-text')?.focus();
+  },
+  'confirm-memo'() {
+    if (S.dialog?.type !== 'confirm-memo') return;
+    S.dialog = null;
+    sendMemo();
   },
 
   'push-on'() { enablePush(); },
@@ -918,6 +945,45 @@ const actions = {
 function focusSoon(id) {
   setTimeout(() => { const el = document.getElementById(id); if (el) el.focus(); }, 50);
 }
+
+function blocksTabSwipe(target) {
+  if (target.closest('input, textarea, select, [role="slider"], dialog, [role="dialog"], .scrim')) return true;
+  for (let el = target; el; el = el.parentElement) {
+    if (el.clientWidth && el.scrollWidth > el.clientWidth) return true;
+  }
+  return false;
+}
+
+let swipeStart = null;
+document.addEventListener('touchstart', (ev) => {
+  swipeStart = null;
+  if (!S.token || !S.me || S.dialog || ev.touches.length !== 1 || blocksTabSwipe(ev.target)) return;
+  const { clientX, clientY, identifier } = ev.touches[0];
+  swipeStart = { clientX, clientY, identifier, tab: S.tab };
+}, { passive: true });
+
+document.addEventListener('touchmove', (ev) => {
+  if (!swipeStart) return;
+  const touch = ev.touches[0];
+  // Once a scroll starts, drifting sideways cannot turn it into a tab switch.
+  if (ev.touches.length !== 1 || Math.abs(touch.clientY - swipeStart.clientY) >
+      Math.max(12, Math.abs(touch.clientX - swipeStart.clientX))) swipeStart = null;
+}, { passive: true });
+
+document.addEventListener('touchcancel', () => { swipeStart = null; });
+document.addEventListener('touchend', (ev) => {
+  const start = swipeStart;
+  swipeStart = null;
+  if (!start || S.dialog || S.tab !== start.tab || ev.touches.length) return;
+  const touch = ev.changedTouches[0];
+  if (!touch || touch.identifier !== start.identifier) return;
+  const dx = touch.clientX - start.clientX, dy = touch.clientY - start.clientY;
+  if (Math.abs(dx) < 64 || Math.abs(dx) <= Math.abs(dy) * 1.5) return;
+  const tabs = navTabs();
+  const index = tabs.findIndex(t => t.id === S.tab);
+  const next = tabs[index + (dx < 0 ? 1 : -1)];
+  if (index >= 0 && next) selectTab(next.id);
+}, { passive: true });
 
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-action]');
@@ -956,7 +1022,7 @@ document.addEventListener('change', (ev) => {
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && S.dialog) { S.dialog = null; render(); }
   if (ev.key === 'Enter' && (ev.target.id === 'shop-name' || ev.target.id === 'shop-note')) actions['shop-add']();
-  if (ev.key === 'Enter' && S.dialog && S.dialog.type !== 'settings' && ev.target.tagName === 'INPUT') {
+  if (ev.key === 'Enter' && S.dialog && ev.target.tagName === 'INPUT' && ev.target.closest('.dialog')) {
     const btn = document.querySelector('.dialog .btn');
     if (btn && !btn.disabled) btn.click();
   }
