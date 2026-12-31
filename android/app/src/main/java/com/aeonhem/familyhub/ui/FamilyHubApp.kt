@@ -2,9 +2,9 @@ package com.aeonhem.familyhub.ui
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,10 +14,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.input.pointer.pointerInput
 import com.aeonhem.familyhub.data.RecentTabs
 import com.aeonhem.familyhub.data.TabBar
 import com.aeonhem.familyhub.data.personNeedsPasscode
@@ -37,7 +38,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,12 +64,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -84,11 +87,13 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal enum class Tab(val label: String, val heading: String, val icon: ImageVector, val parentsOnly: Boolean = false) {
     TODAY("Today", "Today", Icons.Outlined.Today),
@@ -101,33 +106,19 @@ internal enum class Tab(val label: String, val heading: String, val icon: ImageV
 }
 
 internal fun swipeTab(ordered: List<Tab>, current: Tab, dxDp: Float, dyDp: Float): Tab {
-    if (current == Tab.MAP || abs(dxDp) < 72f || abs(dxDp) <= abs(dyDp) * 1.5f) return current
+    if (abs(dxDp) < 72f || abs(dxDp) <= abs(dyDp) * 1.5f) return current
     val index = ordered.indexOf(current)
     if (index < 0) return current
     return ordered.getOrNull(index + (if (dxDp < 0) 1 else -1)) ?: current
 }
 
-private fun Modifier.tabSwipes(ordered: List<Tab>, tab: Tab, select: (Tab) -> Unit): Modifier {
-    if (tab == Tab.MAP) return this
-    return pointerInput(ordered, tab) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            while (true) {
-                // Main pass runs after child controls. Leave slider drags and scrolling to them.
-                val change = awaitPointerEvent().changes.singleOrNull() ?: return@awaitEachGesture
-                if (change.id != down.id || change.isConsumed) return@awaitEachGesture
-                val delta = change.position - down.position
-                if (abs(delta.y) > maxOf(viewConfiguration.touchSlop, abs(delta.x))) return@awaitEachGesture
-                if (!change.pressed) {
-                    val next = swipeTab(ordered, tab, delta.x / density, delta.y / density)
-                    if (next != tab) select(next)
-                    return@awaitEachGesture
-                }
-                // Cancel a pending button click when a horizontal drag takes over.
-                if (abs(delta.x) > maxOf(viewConfiguration.touchSlop, 1.5f * abs(delta.y))) change.consume()
-            }
-        }
-    }
+/**
+ * 0f..1f selection weight for dot [index] in the tab carousel indicator.
+ * Tracks live finger drag across [currentPage] + [pageOffsetFraction].
+ */
+internal fun carouselDotWeight(currentPage: Int, pageOffsetFraction: Float, index: Int): Float {
+    val distance = abs((currentPage + pageOffsetFraction) - index)
+    return (1f - distance).coerceIn(0f, 1f)
 }
 
 @Composable
@@ -237,15 +228,61 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
     // Kept here, not on the Memos tab, so a half-written memo survives a look at another tab.
     val memoBody = rememberSaveable(s.me) { mutableStateOf("") }
     val memoTo = rememberSaveable(s.me) { mutableStateOf("Everyone") }
-    val listState = rememberLazyListState()
+    val listStates = remember { mutableStateMapOf<Tab, LazyListState>() }
+    val pagerState = rememberPagerState(
+        initialPage = ordered.indexOf(tab).coerceAtLeast(0),
+        pageCount = { ordered.size },
+    )
+    val barScroll = rememberScrollState()
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    fun selectTab(next: Tab) {
+    fun recordTab(next: Tab) {
         tab = next
         val recent = prefs.getString(recentKey, null)?.split(',').orEmpty()
         prefs.edit().putString(recentKey, RecentTabs.used(recent, next.name).joinToString(",")).apply()
-        scope.launch { listState.scrollToItem(0) }
         vm.refreshIfStale()
+    }
+    fun selectTab(next: Tab) {
+        val target = ordered.indexOf(next)
+        if (target < 0) return
+        val sameTab = next == tab && pagerState.currentPage == target
+        recordTab(next)
+        scope.launch {
+            if (sameTab) {
+                listStates[next]?.animateScrollToItem(0)
+            } else {
+                pagerState.animateScrollToPage(target)
+            }
+        }
+    }
+    // Keep pager aligned if the visible tab list changes (e.g. switching person or parent mode).
+    LaunchedEffect(ordered) {
+        val target = ordered.indexOf(tab).coerceAtLeast(0)
+        if (pagerState.currentPage != target && target < ordered.size) {
+            pagerState.scrollToPage(target)
+        }
+    }
+    // Sync settled carousel page back to active tab, recents, and refresh.
+    LaunchedEffect(pagerState, ordered) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                val next = ordered.getOrNull(page) ?: return@collect
+                if (next != tab) recordTab(next)
+            }
+    }
+    // Tactile tick when crossing into a neighbouring tab during a swipe.
+    var lastHapticPage by remember(ordered) { mutableStateOf(pagerState.currentPage) }
+    LaunchedEffect(pagerState, ordered) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                if (page != lastHapticPage) {
+                    lastHapticPage = page
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            }
     }
     LaunchedEffect(s.error) {
         // Longer than a "saved" message, and it can be closed: a missed one looks like a save that worked.
@@ -267,14 +304,47 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
                 color = Hub.Card, shadowElevation = if (Hub.cinema) 0.dp else 3.dp,
                 modifier = if (Hub.cinema) Modifier.border(1.dp, glassEdge) else Modifier,
             ) {
-                BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 2.dp, vertical = 10.dp)) {
-                    val fontScale = LocalDensity.current.fontScale
-                    val longest = ordered.maxOf { it.label.length }
-                    val width = TabBar.width(maxWidth.value, ordered.size, longest, fontScale)
-                    val labelSize = TabBar.labelSp(width, longest, fontScale).sp
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        ordered.forEach { t ->
-                            TabButton(t, selected = tab == t, width.dp, labelSize) { selectTab(t) }
+                Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                    // Live carousel dots: stretch smoothly as you drag between tabs.
+                    if (ordered.size > 1) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ordered.indices.forEach { idx ->
+                                val weight = carouselDotWeight(pagerState.currentPage, pagerState.currentPageOffsetFraction, idx)
+                                val dotWidth = (5f + 15f * weight).dp
+                                val dotColor = if (weight > 0.05f) {
+                                    Hub.Teal.copy(alpha = 0.35f + 0.65f * weight)
+                                } else {
+                                    Hub.Muted.copy(alpha = 0.35f)
+                                }
+                                Box(
+                                    Modifier.width(dotWidth).height(5.dp).clip(CircleShape).background(dotColor),
+                                )
+                            }
+                        }
+                    }
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 8.dp)) {
+                        val density = LocalDensity.current
+                        val fontScale = density.fontScale
+                        val longest = ordered.maxOf { it.label.length }
+                        val width = TabBar.width(maxWidth.value, ordered.size, longest, fontScale)
+                        val labelSize = TabBar.labelSp(width, longest, fontScale).sp
+                        val activeTab = ordered.getOrNull(pagerState.currentPage) ?: tab
+                        LaunchedEffect(pagerState.currentPage, width, maxWidth) {
+                            val itemPx = with(density) { width.dp.toPx() }
+                            val viewportPx = with(density) { maxWidth.toPx() }
+                            val targetPx = ((pagerState.currentPage + 0.5f) * itemPx - viewportPx / 2f)
+                                .roundToInt()
+                                .coerceIn(0, barScroll.maxValue)
+                            barScroll.animateScrollTo(targetPx)
+                        }
+                        Row(Modifier.horizontalScroll(barScroll)) {
+                            ordered.forEach { t ->
+                                TabButton(t, selected = activeTab == t, width.dp, labelSize) { selectTab(t) }
+                            }
                         }
                     }
                 }
@@ -283,57 +353,65 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
     ) { padding ->
         // Material dialogs and modal sheets have their own window.
         val canSwipe = !settingsOpen && LocalWindowInfo.current.isWindowFocused
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding)
-                .then(if (canSwipe) Modifier.tabSwipes(ordered, tab, ::selectTab) else Modifier),
-            state = listState,
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            item {
-                Row(Modifier.padding(start = 4.dp, top = 24.dp, bottom = 2.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)),
-                            color = Hub.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            tab.heading, Modifier.semantics { heading() },
-                            fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Hub.Ink,
-                        )
-                        s.calendar?.let { cal ->
-                            // Shows which calendar this phone reads, and is the way to change it.
-                            Row(
-                                Modifier.heightIn(min = 48.dp)
-                                    .clickable(role = Role.Button, onClickLabel = "change the calendar") { vm.changeCalendar() },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    "${cal.name} · ${cal.accountName}", Modifier.weight(1f, fill = false),
-                                    color = Hub.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    "Change", color = Hub.TealText, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                                    textDecoration = TextDecoration.Underline,
-                                )
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = canSwipe,
+            modifier = Modifier.fillMaxSize().padding(padding),
+            key = { ordered[it].name },
+        ) { page ->
+            val pageTab = ordered[page]
+            val pageListState = listStates.getOrPut(pageTab) { LazyListState() }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = pageListState,
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item {
+                    Row(Modifier.padding(start = 4.dp, top = 24.dp, bottom = 2.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)),
+                                color = Hub.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                pageTab.heading, Modifier.semantics { heading() },
+                                fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Hub.Ink,
+                            )
+                            s.calendar?.let { cal ->
+                                // Shows which calendar this phone reads, and is the way to change it.
+                                Row(
+                                    Modifier.heightIn(min = 48.dp)
+                                        .clickable(role = Role.Button, onClickLabel = "change the calendar") { vm.changeCalendar() },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        "${cal.name} · ${cal.accountName}", Modifier.weight(1f, fill = false),
+                                        color = Hub.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "Change", color = Hub.TealText, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                        textDecoration = TextDecoration.Underline,
+                                    )
+                                }
                             }
                         }
-                    }
-                    if (parent) VoiceButton(s.me ?: "")
-                    IconButton(onClick = { settingsOpen = true }) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = Hub.Muted)
+                        if (parent) VoiceButton(s.me ?: "")
+                        IconButton(onClick = { settingsOpen = true }) {
+                            Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = Hub.Muted)
+                        }
                     }
                 }
-            }
-            when (tab) {
-                Tab.TODAY -> item { TodayScreen(s, vm) }
-                Tab.DINNER -> item { DinnerScreen(s, vm) }
-                Tab.CHORES -> item { ChoresScreen(s, vm) }
-                Tab.MEMOS -> item { MemosScreen(s, vm, memoBody, memoTo) }
-                Tab.SHOPPING -> item { ShoppingScreen() }
-                Tab.LIGHTS -> item { LightsScreen() }
-                Tab.MAP -> item { MapScreen(s.me) }
+                when (pageTab) {
+                    Tab.TODAY -> item { TodayScreen(s, vm) }
+                    Tab.DINNER -> item { DinnerScreen(s, vm) }
+                    Tab.CHORES -> item { ChoresScreen(s, vm) }
+                    Tab.MEMOS -> item { MemosScreen(s, vm, memoBody, memoTo) }
+                    Tab.SHOPPING -> item { ShoppingScreen() }
+                    Tab.LIGHTS -> item { LightsScreen() }
+                    Tab.MAP -> item { MapScreen(s.me) }
+                }
             }
         }
     }

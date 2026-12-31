@@ -26,10 +26,21 @@ class NavigationAndMemoTest {
         }
     }
 
-    @Test fun mapKeepsPanningGestures() {
+    @Test fun mapTabAllowsSwipingToAdjacentTabs() {
         val tabs = listOf(Tab.TODAY, Tab.MAP, Tab.DINNER)
-        assertEquals(Tab.MAP, swipeTab(tabs, Tab.MAP, -120f, 0f))
-        assertEquals(Tab.MAP, swipeTab(tabs, Tab.MAP, 120f, 0f))
+        assertEquals(Tab.DINNER, swipeTab(tabs, Tab.MAP, -120f, 0f))
+        assertEquals(Tab.TODAY, swipeTab(tabs, Tab.MAP, 120f, 0f))
+    }
+
+    @Test fun carouselDotWeightInterpolatesDuringDrag() {
+        assertEquals(1f, carouselDotWeight(1, 0f, 1), 0.001f)
+        assertEquals(0f, carouselDotWeight(1, 0f, 0), 0.001f)
+        assertEquals(0f, carouselDotWeight(1, 0f, 2), 0.001f)
+        assertEquals(0.5f, carouselDotWeight(1, 0.5f, 1), 0.001f)
+        assertEquals(0.5f, carouselDotWeight(1, 0.5f, 2), 0.001f)
+        assertEquals(0f, carouselDotWeight(1, 0.5f, 0), 0.001f)
+        assertEquals(0.75f, carouselDotWeight(1, -0.25f, 1), 0.001f)
+        assertEquals(0.25f, carouselDotWeight(1, -0.25f, 0), 0.001f)
     }
 
     @Test fun onlyEveryoneRequiresConfirmationRegardlessOfCase() {

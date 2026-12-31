@@ -328,9 +328,10 @@ private fun FamilyMap(people: List<Position>) {
                 zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
                 controller.setZoom(12.0)
                 maxZoomLevel = 19.0 // OSM's last tile level; past it the map is grey
-                // Drags move the map, not the page around it.
+                // Only the windowed map claims touch priority (pan/zoom); the rest of the Map tab still swipes.
                 setOnTouchListener { v, e ->
-                    v.parent?.requestDisallowInterceptTouchEvent(e.action != MotionEvent.ACTION_UP && e.action != MotionEvent.ACTION_CANCEL)
+                    val release = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+                    v.parent?.requestDisallowInterceptTouchEvent(!release)
                     false
                 }
             }
