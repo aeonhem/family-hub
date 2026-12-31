@@ -209,7 +209,7 @@ fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Everyday", selected = !urgent) { urgent = false }
-                Pill("Urgent", selected = urgent) { urgent = true }
+                Pill("Urgent", selected = urgent, urgent = true) { urgent = true }
             }
             Button(
                 onClick = add, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth(),
@@ -223,7 +223,7 @@ fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
             s.error != null && s.items.isEmpty() -> "Couldn't load the list."
             else -> null
         }
-        ShoppingSection("Urgent", Hub.MemoInk, s.items.filter { it.urgent }, waiting ?: "Nothing urgent.", vm)
+        ShoppingSection("Urgent", Hub.Urgent, s.items.filter { it.urgent }, waiting ?: "Nothing urgent.", vm)
         ShoppingSection("Everyday", Hub.Ink, s.items.filter { !it.urgent }, waiting ?: "Nothing to buy. Nice.", vm)
 
         val onList = s.items.map { it.name.lowercase() }.toSet()
@@ -275,6 +275,7 @@ private fun MoveButton(item: ShoppingItem, modifier: Modifier, vm: ShoppingViewM
 
 @Composable
 private fun ShoppingRow(item: ShoppingItem, modifier: Modifier = Modifier, onDone: () -> Unit) {
+    val warm = item.urgent && Hub.cinema
     Row(
         modifier
             .fillMaxWidth()
@@ -284,9 +285,10 @@ private fun ShoppingRow(item: ShoppingItem, modifier: Modifier = Modifier, onDon
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(30.dp).background(Hub.Card, RoundedCornerShape(9.dp)).border(2.dp, Hub.Line, RoundedCornerShape(9.dp)))
+        Box(Modifier.size(30.dp).background(Hub.Card, RoundedCornerShape(9.dp))
+            .border(2.dp, if (warm) Hub.Urgent else Hub.Line, RoundedCornerShape(9.dp)))
         Column {
-            Text(item.name, fontSize = 15.sp, color = Hub.Ink)
+            Text(item.name, fontSize = 15.sp, color = if (warm) Hub.MemoInk else Hub.Ink)
             if (item.note.isNotBlank()) Text(item.note, fontSize = 12.sp, color = Hub.Muted)
         }
     }

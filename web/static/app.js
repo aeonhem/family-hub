@@ -11,6 +11,7 @@ const TZ = 'Australia/Brisbane';
 
 // Same names and colours as the Android app's Palette (Theme.kt); styles in app.css.
 const THEMES = [
+  { id: 'cinema', label: 'Cinema' },
   { id: 'teal', label: 'Teal' },
   { id: 'ocean', label: 'Ocean' },
   { id: 'berry', label: 'Berry' },
@@ -104,7 +105,7 @@ const S = {
   memoTo: 'Everyone',
   loginError: '',
   push: 'unknown', // unsupported | install | ask | on | denied
-  theme: store.get('theme') || 'teal',
+  theme: store.get('theme') || 'cinema',
   weather: null,
   weatherFailed: false,
   lights: null, // null until loaded
@@ -119,7 +120,7 @@ const S = {
   shopNote: '',
   shopUrgent: false, // add the next item to the Urgent section
 };
-if (!THEMES.some((t) => t.id === S.theme)) S.theme = 'teal';
+if (!THEMES.some((t) => t.id === S.theme)) S.theme = 'cinema';
 
 function applyTheme() {
   const root = document.documentElement;
@@ -593,7 +594,7 @@ function shoppingTab() {
       </div>
       <button class="btn block" data-action="shop-add" ${S.shopName.trim() ? '' : 'disabled'}>Add to ${S.shopUrgent ? 'Urgent' : 'Everyday'}</button>
     </section>
-    <section class="card">
+    <section class="card urgent-list">
       <div class="card-head"><span class="card-title urgent-title">Urgent</span><span class="small-muted">${urgent.length} to buy</span></div>
       ${urgent.length ? rows(urgent) : '<div class="empty">Nothing urgent.</div>'}
     </section>

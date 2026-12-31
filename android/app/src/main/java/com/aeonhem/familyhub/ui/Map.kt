@@ -11,7 +11,6 @@ import android.provider.Settings
 import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -222,7 +221,7 @@ private fun PersonRow(p: Position, now: Long) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Hub.Card, RoundedCornerShape(16.dp))
+            .hubPanel(16.dp)
             // Opens the position in a maps app, for directions.
             .clickable {
                 val uri = Uri.parse("geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(${Uri.encode(p.person)})")
@@ -248,7 +247,7 @@ private fun ShareCard(me: String?, s: MapState, ctx: Context, startSharing: () -
     val now = System.currentTimeMillis()
     val paused = s.sharing && s.pausedUntil > now
     Column(
-        Modifier.fillMaxWidth().background(Hub.Card, RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().hubPanel().padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

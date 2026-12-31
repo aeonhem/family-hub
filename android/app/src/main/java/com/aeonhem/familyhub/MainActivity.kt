@@ -56,12 +56,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            // Status bar and window behind the app follow the picked theme.
+            // Both system bars and the window follow the picked theme.
             val palette = Hub.palette
             SideEffect {
                 window.statusBarColor = palette.ground.toArgb()
+                window.navigationBarColor = palette.ground.toArgb()
                 window.setBackgroundDrawable(ColorDrawable(palette.ground.toArgb()))
-                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !palette.dark
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !palette.dark
+                    isAppearanceLightNavigationBars = !palette.dark
+                }
             }
 
             val launcher = rememberLauncherForActivityResult(

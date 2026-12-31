@@ -1,5 +1,8 @@
 package com.aeonhem.familyhub.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -7,12 +10,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 /**
- * One colour theme. "Teal" is the approved mockup; the rest swap the same
- * slots, so every screen follows whichever is picked under the settings cog.
- * Same names and colours as web/static/app.css.
+ * Settings lists palettes in declaration order. Preferences store their names.
  */
 enum class Palette(
     val label: String,
@@ -34,6 +40,14 @@ enum class Palette(
     val doneInk: Color,
     val tealText: Color = teal, // the main colour as text on cards; lighter on Night
 ) {
+    CINEMA(
+        "Cinema", true,
+        Color(0xFF7CB2F5), Color(0x337CB2F5), Color(0x997CB2F5),
+        Color(0xFFE07A4F), Color(0x33E07A4F), Color(0xFFFFC6A4),
+        Color(0xFF0B1424), Color(0xFF141F32).copy(alpha = 0.76f), Color(0xFFF4F7FE), Color(0xFFB4C2D8),
+        Color(0xFF7588A5), Color(0xFF334560), Color(0xFFC4864E).copy(alpha = 0.18f),
+        Color(0xFFF5BC7E), Color(0xFFB4C2D8),
+    ),
     TEAL(
         "Teal", false,
         Color(0xFF1F6F6B), Color(0xFFCFE6E3), Color(0xFFA9C9C6),
@@ -72,13 +86,18 @@ enum class Palette(
     );
 
     companion object {
-        fun named(name: String?) = entries.firstOrNull { it.name == name } ?: TEAL
+        fun named(name: String?) = entries.firstOrNull { it.name == name } ?: CINEMA
     }
 }
 
 // The screens read these; they follow the picked palette.
 object Hub {
-    var palette by mutableStateOf(Palette.TEAL)
+    var palette by mutableStateOf(Palette.CINEMA)
+
+    val cinema get() = palette == Palette.CINEMA
+    val DinnerAccent get() = if (cinema) Color(0xFFF3B178) else TealSoft
+    val Urgent get() = if (cinema) Color(0xFFF2A541) else MemoInk
+    val OnAccent get() = if (cinema) Ground else Color.White
 
     val Teal get() = palette.teal
     val TealSoft get() = palette.tealSoft
@@ -98,27 +117,47 @@ object Hub {
     val DoneInk get() = palette.doneInk
 }
 
+private val dusk = Brush.verticalGradient(listOf(Palette.CINEMA.ground, Color(0xFF16253E)))
+private val horizon = Brush.verticalGradient(
+    0.24f to Color.Transparent, 0.60f to Color(0xFF7E4C3E).copy(alpha = 0.22f), 0.94f to Color.Transparent,
+)
+private val dinner = Brush.linearGradient(listOf(Color(0xFF7C432F), Color(0xFF362235)))
+private val glassShape = RoundedCornerShape(22.dp)
+internal val glassEdge = Color(0x26FFFFFF)
+
+internal fun Modifier.hubBackdrop(): Modifier =
+    if (Hub.cinema) background(dusk).background(horizon) else background(Hub.Ground)
+
+internal fun Modifier.hubPanel(radius: Dp = 20.dp, fill: Color = Hub.Card): Modifier =
+    if (Hub.cinema) clip(glassShape).background(fill).border(1.dp, glassEdge, glassShape)
+    else background(fill, RoundedCornerShape(radius))
+
+internal fun Modifier.dinnerPanel(): Modifier =
+    if (Hub.cinema) clip(glassShape).background(dinner).border(1.dp, glassEdge, glassShape)
+    else background(Hub.Teal, RoundedCornerShape(20.dp))
+
 @Composable
 fun HubTheme(content: @Composable () -> Unit) {
     val p = Hub.palette
+    val solidCard = p.card.copy(alpha = 1f)
     val base = if (p.dark) darkColorScheme() else lightColorScheme()
     MaterialTheme(
         colorScheme = base.copy(
             primary = p.teal,
-            onPrimary = Color.White,
+            onPrimary = Hub.OnAccent,
             secondary = p.orange,
             background = p.ground,
-            surface = p.card,
+            surface = solidCard,
             onBackground = p.ink,
             onSurface = p.ink,
             onSurfaceVariant = p.muted,
             outline = p.line,
             surfaceVariant = p.track,
             // Dialogs use these, so they match the theme too.
-            surfaceContainerLowest = p.card,
-            surfaceContainerLow = p.card,
-            surfaceContainer = p.card,
-            surfaceContainerHigh = p.card,
+            surfaceContainerLowest = solidCard,
+            surfaceContainerLow = solidCard,
+            surfaceContainer = solidCard,
+            surfaceContainerHigh = solidCard,
             surfaceContainerHighest = p.track,
         ),
         content = content,

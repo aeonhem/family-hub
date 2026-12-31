@@ -172,9 +172,9 @@ private fun TabButton(t: Tab, selected: Boolean, width: Dp, labelSize: TextUnit,
     ) {
         Box(
             Modifier.widthIn(max = 72.dp).fillMaxWidth().height(44.dp).clip(RoundedCornerShape(22.dp))
-                .background(if (selected) Hub.TealSoft else Color.Transparent),
+                .background(if (!selected) Color.Transparent else if (Hub.cinema) Hub.Teal else Hub.TealSoft),
             contentAlignment = Alignment.Center,
-        ) { Icon(t.icon, contentDescription = null, tint = if (selected) Hub.Teal else Hub.Muted, modifier = Modifier.size(30.dp)) }
+        ) { Icon(t.icon, contentDescription = null, tint = if (!selected) Hub.Muted else if (Hub.cinema) Hub.OnAccent else Hub.Teal, modifier = Modifier.size(30.dp)) }
         Text(
             t.label, fontWeight = FontWeight.Bold, fontSize = labelSize, maxLines = 1, softWrap = false,
             color = if (selected) Hub.TealText else Hub.Muted, modifier = Modifier.padding(top = 4.dp),
@@ -216,10 +216,15 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
         s.message?.let { snackbar.showSnackbar(it); vm.clearMessage() }
     }
     Scaffold(
-        containerColor = Hub.Ground,
+        modifier = Modifier.hubBackdrop(),
+        containerColor = Color.Transparent,
+        contentColor = Hub.Ink,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            Surface(color = Hub.Card, shadowElevation = 3.dp) {
+            Surface(
+                color = Hub.Card, shadowElevation = if (Hub.cinema) 0.dp else 3.dp,
+                modifier = if (Hub.cinema) Modifier.border(1.dp, glassEdge) else Modifier,
+            ) {
                 BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 2.dp, vertical = 10.dp)) {
                     val fontScale = LocalDensity.current.fontScale
                     val longest = ordered.maxOf { it.label.length }
@@ -343,7 +348,7 @@ private fun SettingsDialog(vm: HubViewModel, me: String, onDismiss: () -> Unit) 
 @Composable
 private fun SetupScreen(title: String, body: String, content: @Composable () -> Unit) {
     LazyColumn(
-        Modifier.fillMaxSize().background(Hub.Ground),
+        Modifier.fillMaxSize().hubBackdrop(),
         contentPadding = PaddingValues(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -360,7 +365,7 @@ private fun PickRow(label: String, onClick: () -> Unit) {
         label,
         modifier = Modifier
             .fillMaxWidth()
-            .background(Hub.Card, RoundedCornerShape(16.dp))
+            .hubPanel(16.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(18.dp),
         fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Hub.Ink,

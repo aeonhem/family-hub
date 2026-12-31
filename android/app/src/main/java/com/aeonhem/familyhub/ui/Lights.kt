@@ -278,7 +278,7 @@ private fun LightCard(light: Light, scenes: List<LightScene>, vm: LightsViewMode
     val lit = light.on && light.online
 
     Column(
-        Modifier.fillMaxWidth().background(Hub.Card, RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().hubPanel().padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -309,7 +309,7 @@ private fun LightCard(light: Light, scenes: List<LightScene>, vm: LightsViewMode
                 onCheckedChange = { vm.setOn(light, it) },
                 enabled = light.online,
                 modifier = Modifier.semantics { contentDescription = "${light.name} on or off" },
-                colors = SwitchDefaults.colors(checkedTrackColor = Hub.Teal, checkedThumbColor = Hub.TealSoft),
+                colors = SwitchDefaults.colors(checkedTrackColor = Hub.Teal, checkedThumbColor = if (Hub.cinema) Hub.OnAccent else Hub.TealSoft),
             )
         }
         if (light.brightness != null && lit && light.mode != "scene") {
@@ -348,7 +348,7 @@ private fun LightCard(light: Light, scenes: List<LightScene>, vm: LightsViewMode
                         onClick = { vm.setScene(light, sc) },
                         label = { Text(sc.label) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Hub.Teal, selectedLabelColor = Color.White,
+                            selectedContainerColor = Hub.Teal, selectedLabelColor = Hub.OnAccent,
                         ),
                     )
                 }
@@ -362,7 +362,7 @@ private fun LightCard(light: Light, scenes: List<LightScene>, vm: LightsViewMode
 fun LinkParents(prompt: String, action: String, error: String?, loading: Boolean, onLink: (String) -> Unit) {
     var code by remember { mutableStateOf("") }
     Column(
-        Modifier.fillMaxWidth().background(Hub.Card, RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 16.dp),
+        Modifier.fillMaxWidth().hubPanel().padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(prompt, color = Hub.Muted, fontSize = 14.sp)

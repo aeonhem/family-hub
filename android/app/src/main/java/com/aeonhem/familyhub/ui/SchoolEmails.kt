@@ -172,7 +172,7 @@ fun SchoolEmailsCard(vm: SchoolViewModel = viewModel()) {
     }
 
     Column(
-        Modifier.fillMaxWidth().background(Hub.Card, RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 16.dp),
+        Modifier.fillMaxWidth().hubPanel().padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -261,7 +261,7 @@ private fun EmailBody(e: SchoolEmail, faded: Boolean, actions: @Composable () ->
     Column(
         Modifier
             .fillMaxWidth()
-            .background(if (faded) Hub.Ground else Hub.MemoBg, RoundedCornerShape(14.dp))
+            .hubPanel(14.dp, if (faded) Hub.Ground else Hub.MemoBg)
             .clickable { open = !open }
             .padding(14.dp)
             .animateContentSize(),

@@ -1,4 +1,11 @@
 /* Same look as the Android app (android/.../ui/Theme.kt and Screens.kt). */
+@font-face {
+  font-family: Manrope;
+  src: url("/manrope.ttf") format("truetype");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
 :root {
   --teal: #1F6F6B;
   --teal-soft: #CFE6E3;
@@ -23,6 +30,16 @@
 
 /* Themes, picked under the settings cog. Same colours as the Android app's
    Palette in Theme.kt; "teal" (above) is the approved mockup. */
+:root[data-theme="cinema"] {
+  --teal: #7CB2F5; --teal-text: #7CB2F5; --teal-soft: #243D5F; --teal-line: #537AA6;
+  --orange: #F2A541; --orange-soft: #543426; --orange-ink: #F5BC7E;
+  --ground: #0F1A2E; --card: rgba(20, 31, 50, 0.76);
+  --ink: #F5F8FF; --muted: #B5C3D9; --line: #8294AC; --track: #30425C;
+  --memo-bg: rgba(196, 134, 78, 0.18); --memo-ink: #F5BC7E;
+  --done-ink: #DAB59D; --dialog: #19283F;
+  --rim: 1px solid rgba(255, 255, 255, 0.14);
+  color-scheme: dark;
+}
 :root[data-theme="ocean"] {
   --teal: #1F5A86; --teal-soft: #D3E3F0; --teal-line: #A8C2D8;
   --orange: #E0703A; --orange-soft: #FCE4D6; --orange-ink: #8A3E12;
@@ -372,6 +389,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .swatch i { width: 11px; height: 11px; border-radius: 6px; }
 .swatch i:first-child { background: var(--sw-main); }
 .swatch i:last-child { background: var(--sw-tick); }
+.swatch.cinema { --sw-ground: #0F1A2E; --sw-line: #8294AC; --sw-main: #7CB2F5; --sw-tick: #F2A541; }
 .swatch.teal { --sw-ground: #F4F5F1; --sw-line: #A9B3AF; --sw-main: #1F6F6B; --sw-tick: #D9692A; }
 .swatch.ocean { --sw-ground: #F2F5F8; --sw-line: #A7B2BE; --sw-main: #1F5A86; --sw-tick: #E0703A; }
 .swatch.berry { --sw-ground: #F7F3F5; --sw-line: #B8AAB4; --sw-main: #7A3B72; --sw-tick: #D2553F; }
@@ -466,3 +484,79 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .swatch-btn.custom { background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); cursor: pointer; }
 .swatch-btn.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
 .swatch-btn:focus-visible, .toggle:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
+
+/* Cinema keeps the horizon in the viewport as long lists scroll. */
+[data-theme="cinema"] body {
+  font-family: Manrope, system-ui, sans-serif;
+  background:
+    radial-gradient(ellipse 95% 50% at 8% 55%, rgba(126, 76, 62, 0.22), transparent),
+    linear-gradient(155deg, #0B1424, #16253E);
+  background-attachment: fixed;
+  overflow-wrap: anywhere;
+}
+[data-theme="cinema"] :is(.card, .pick, .day-row, .memo-banner, .memo-card, .dinner-hero, .nav) {
+  -webkit-backdrop-filter: blur(20px) saturate(1.25);
+  backdrop-filter: blur(20px) saturate(1.25);
+  border: var(--rim);
+  border-radius: 22px;
+  box-shadow: 0 8px 22px rgba(3, 9, 21, 0.16);
+}
+[data-theme="cinema"] .day-row.today { border-color: var(--teal); }
+[data-theme="cinema"] .nav {
+  background: rgba(15, 26, 46, 0.88);
+  border-width: 1px 0 0;
+  border-radius: 0;
+  box-shadow: 0 -6px 24px rgba(3, 9, 21, 0.18);
+  overflow-wrap: normal;
+}
+[data-theme="cinema"] .nav button[aria-current="page"] .pill-ind {
+  background: var(--teal);
+  color: var(--ground);
+}
+/* Keep Shopping on one line as the wider tab gaps return above 400px. */
+@media (min-width: 401px) {
+  [data-theme="cinema"] .nav button { font-size: min(3.1vw, 15px); }
+}
+[data-theme="cinema"] .dinner-hero {
+  background: linear-gradient(120deg, #7C432F, #362235);
+  --teal-soft: #F3B178;
+}
+[data-theme="cinema"] .dinner-hero .label { font-weight: 700; }
+[data-theme="cinema"] .dinner-hero .meal { font-weight: 800; }
+[data-theme="cinema"] .dinner-hero .sub { color: #FFE2CD; }
+[data-theme="cinema"] :is(.memo-banner, .memo-card) { background: var(--memo-bg); color: #fff; }
+[data-theme="cinema"] .memo-card .meta { color: var(--memo-ink); }
+[data-theme="cinema"] .urgent-list { border-color: rgba(242, 165, 65, 0.42); }
+[data-theme="cinema"] .urgent-list .name { color: var(--memo-ink); font-weight: 700; }
+[data-theme="cinema"] :is(.urgent-list .box, .urgent-title, .pill.urgent) {
+  color: var(--orange);
+  border-color: var(--orange);
+}
+[data-theme="cinema"] .pill.urgent[aria-pressed="true"] { background: var(--orange); border-color: var(--orange); }
+[data-theme="cinema"] .progress > div { background: linear-gradient(90deg, #E07A4F, var(--orange)); }
+[data-theme="cinema"] .chore.done .box { background: #E07A4F; border-color: #E07A4F; }
+[data-theme="cinema"] .box svg { fill: var(--ground); }
+[data-theme="cinema"] .weather .now { min-width: 100px; }
+[data-theme="cinema"] .weather .range { max-width: 100%; }
+[data-theme="cinema"] .toggle {
+  height: 44px;
+  background: transparent;
+  border: 0;
+}
+[data-theme="cinema"] .toggle::before {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 16px;
+  border: 2px solid var(--line);
+  background: var(--track);
+}
+[data-theme="cinema"] .toggle i { top: 13px; left: 8px; }
+[data-theme="cinema"] .toggle[aria-checked="true"]::before { background: var(--teal); border-color: var(--teal); }
+[data-theme="cinema"] .toggle[aria-checked="true"] i { left: 28px; background: var(--ground); }
+[data-theme="cinema"] .swatch-btn { width: 44px; height: 44px; border-radius: 50%; }
+[data-theme="cinema"] .dim { min-height: 44px; }
+[data-theme="cinema"] :is(.btn, .week > .all, .pill[aria-pressed="true"]) { color: var(--ground); }
+[data-theme="cinema"] .btn:disabled { background: var(--track); color: var(--muted); }
+[data-theme="cinema"] .error-text { color: #FFAB96; }
+[data-theme="cinema"] :is(.pill, .btn.round, .btn-text) { min-height: 44px; height: auto; }

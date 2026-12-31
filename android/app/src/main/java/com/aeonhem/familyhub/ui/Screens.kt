@@ -107,22 +107,22 @@ fun TodayScreen(s: HubState, vm: HubViewModel) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(Hub.Teal, RoundedCornerShape(20.dp))
+                .dinnerPanel()
                 .clickable(role = Role.Button) { editing = true }
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Outlined.Restaurant, null, tint = Hub.TealSoft, modifier = Modifier.size(16.dp))
+                Icon(Icons.Outlined.Restaurant, null, tint = Hub.DinnerAccent, modifier = Modifier.size(16.dp))
                 Text(
                     "Dinner tonight" + (dinner?.start?.let { " · ${it.toLocalTime().pretty()}" } ?: ""),
-                    color = Hub.TealSoft, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    color = Hub.DinnerAccent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                 )
             }
             Text(dinner?.title ?: "Not planned yet", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 dinner?.cook?.let { "$it is cooking" } ?: if (dinner == null) "Tap to plan it" else "Tap to edit",
-                color = Hub.TealSoft, fontSize = 14.sp,
+                color = Hub.DinnerAccent, fontSize = 14.sp,
             )
         }
 
@@ -158,13 +158,13 @@ fun TodayScreen(s: HubState, vm: HubViewModel) {
 
         if (memo != null) {
             Row(
-                Modifier.fillMaxWidth().background(Hub.MemoBg, RoundedCornerShape(20.dp)).padding(16.dp),
+                Modifier.fillMaxWidth().hubPanel(fill = Hub.MemoBg).padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(Icons.Outlined.Campaign, null, tint = Hub.MemoInk)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Latest memo · ${memoMeta(memo)}", color = Hub.MemoInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(memo.title, fontSize = 15.sp)
+                    Text(memo.title, fontSize = 15.sp, color = Hub.Ink)
                 }
             }
         }
@@ -229,8 +229,8 @@ fun DinnerScreen(s: HubState, vm: HubViewModel) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Hub.Card, RoundedCornerShape(16.dp))
-                    .then(if (day == today) Modifier.border(2.dp, Hub.Teal, RoundedCornerShape(16.dp)) else Modifier)
+                    .hubPanel(16.dp)
+                    .then(if (day == today) Modifier.border(2.dp, Hub.Teal, RoundedCornerShape(if (Hub.cinema) 22.dp else 16.dp)) else Modifier)
                     .clickable(role = Role.Button) { editingDay = day }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -339,7 +339,7 @@ fun ChoresScreen(s: HubState, vm: HubViewModel) {
                     val dayChores = erlina.filter { it.date == d }
                     val (bg, fg, said) = when {
                         dayChores.isEmpty() || d > today -> Triple(Hub.Track, Hub.Muted, if (d > today) "still to come" else "no chores")
-                        dayChores.all { it.done } -> Triple(Hub.Orange, Color.White, "all done")
+                        dayChores.all { it.done } -> Triple(Hub.Orange, Hub.OnAccent, "all done")
                         else -> Triple(Hub.OrangeSoft, Hub.OrangeInk, "not all done")
                     }
                     val dayName = d.format(DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH))
@@ -471,11 +471,11 @@ fun MemosScreen(s: HubState, vm: HubViewModel, bodyState: MutableState<String>, 
         if (memos.isEmpty()) Text("No memos yet.", color = Hub.Muted, fontSize = 14.sp, modifier = Modifier.padding(4.dp))
         memos.forEach { m ->
             Column(
-                Modifier.fillMaxWidth().background(Hub.Card, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+                Modifier.fillMaxWidth().hubPanel(16.dp, if (Hub.cinema) Hub.MemoBg else Hub.Card).padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(memoMeta(m, withTo = true), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Hub.Muted)
-                Text(m.title, fontSize = 15.sp)
+                Text(memoMeta(m, withTo = true), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (Hub.cinema) Hub.MemoInk else Hub.Muted)
+                Text(m.title, fontSize = 15.sp, color = Hub.Ink)
             }
         }
     }
@@ -504,7 +504,7 @@ private fun MemoAlertsCard() {
     }
     if (!show) return
     Row(
-        Modifier.fillMaxWidth().background(Hub.MemoBg, RoundedCornerShape(20.dp)).padding(16.dp),
+        Modifier.fillMaxWidth().hubPanel(fill = Hub.MemoBg).padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(Icons.Outlined.Campaign, null, tint = Hub.MemoInk)
@@ -536,7 +536,7 @@ private fun memoMeta(m: Item, withTo: Boolean = false): String {
 @Composable
 internal fun HubCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().background(Hub.Card, RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 16.dp),
+        Modifier.fillMaxWidth().hubPanel().padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )
@@ -567,7 +567,7 @@ private fun ChoreRow(c: Item, today: LocalDate, showDay: Boolean = false, onTogg
                 .border(2.dp, if (c.done) Hub.Orange else Hub.Line, RoundedCornerShape(9.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            if (c.done) Icon(Icons.Outlined.Check, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            if (c.done) Icon(Icons.Outlined.Check, null, tint = Hub.OnAccent, modifier = Modifier.size(20.dp))
         }
         Column {
             Text(
@@ -584,17 +584,18 @@ private fun ChoreRow(c: Item, today: LocalDate, showDay: Boolean = false, onTogg
 }
 
 @Composable
-internal fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Pill(label: String, selected: Boolean, urgent: Boolean = false, onClick: () -> Unit) {
+    val warm = urgent && Hub.cinema
     if (selected) {
         Button(
             onClick = onClick, modifier = Modifier.semantics { this.selected = true }, shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Hub.Teal),
+            colors = ButtonDefaults.buttonColors(containerColor = if (warm) Hub.Urgent else Hub.Teal),
         ) { Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
     } else {
         OutlinedButton(
             onClick = onClick, shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(2.dp, Hub.TealLine),
-        ) { Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Hub.TealText) }
+            border = BorderStroke(2.dp, if (warm) Hub.Urgent else Hub.TealLine),
+        ) { Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (warm) Hub.Urgent else Hub.TealText) }
     }
 }
 
