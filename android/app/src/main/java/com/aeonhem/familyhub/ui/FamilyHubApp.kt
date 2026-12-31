@@ -2,7 +2,13 @@ package com.aeonhem.familyhub.ui
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -64,7 +70,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -209,6 +214,33 @@ private fun TabButton(t: Tab, selected: Boolean, width: Dp, labelSize: TextUnit,
 }
 
 @Composable
+private fun CarouselDots(pagerState: PagerState, count: Int) {
+    val teal = Hub.Teal
+    val muted = Hub.Muted.copy(alpha = 0.35f)
+    Canvas(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp).height(5.dp)) {
+        val page = pagerState.currentPage
+        val offset = pagerState.currentPageOffsetFraction
+        val gap = 6.dp.toPx()
+        val stretch = 15.dp.toPx()
+        val dot = 5.dp.toPx()
+        // The two neighbouring weights sum to one, so the strip stays centred.
+        var x = (size.width - count * dot - (count - 1) * gap - stretch) / 2f
+        repeat(count) { index ->
+            val weight = carouselDotWeight(page, offset, index)
+            val width = dot + stretch * weight
+            val left = if (layoutDirection == LayoutDirection.Rtl) size.width - x - width else x
+            drawRoundRect(
+                color = if (weight > 0.05f) teal.copy(alpha = 0.35f + 0.65f * weight) else muted,
+                topLeft = Offset(left, 0f),
+                size = Size(width, size.height),
+                cornerRadius = CornerRadius(size.height / 2f),
+            )
+            x += width + gap
+        }
+    }
+}
+
+@Composable
 private fun MainScaffold(vm: HubViewModel, s: HubState) {
     val parent = s.parent
     val tabs = Tab.entries.filter { parent || !it.parentsOnly }
@@ -228,7 +260,8 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
     // Kept here, not on the Memos tab, so a half-written memo survives a look at another tab.
     val memoBody = rememberSaveable(s.me) { mutableStateOf("") }
     val memoTo = rememberSaveable(s.me) { mutableStateOf("Everyone") }
-    val listStates = remember { mutableStateMapOf<Tab, LazyListState>() }
+    val listStates = remember { Tab.entries.associateWith { LazyListState() } }
+    val launchVoice = if (parent) rememberVoiceLauncher(s.me ?: "") else null
     val pagerState = rememberPagerState(
         initialPage = ordered.indexOf(tab).coerceAtLeast(0),
         pageCount = { ordered.size },
@@ -305,38 +338,19 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
                 modifier = if (Hub.cinema) Modifier.border(1.dp, glassEdge) else Modifier,
             ) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
-                    // Live carousel dots: stretch smoothly as you drag between tabs.
-                    if (ordered.size > 1) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ordered.indices.forEach { idx ->
-                                val weight = carouselDotWeight(pagerState.currentPage, pagerState.currentPageOffsetFraction, idx)
-                                val dotWidth = (5f + 15f * weight).dp
-                                val dotColor = if (weight > 0.05f) {
-                                    Hub.Teal.copy(alpha = 0.35f + 0.65f * weight)
-                                } else {
-                                    Hub.Muted.copy(alpha = 0.35f)
-                                }
-                                Box(
-                                    Modifier.width(dotWidth).height(5.dp).clip(CircleShape).background(dotColor),
-                                )
-                            }
-                        }
-                    }
+                    if (ordered.size > 1) CarouselDots(pagerState, ordered.size)
                     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 8.dp)) {
                         val density = LocalDensity.current
                         val fontScale = density.fontScale
                         val longest = ordered.maxOf { it.label.length }
                         val width = TabBar.width(maxWidth.value, ordered.size, longest, fontScale)
                         val labelSize = TabBar.labelSp(width, longest, fontScale).sp
-                        val activeTab = ordered.getOrNull(pagerState.currentPage) ?: tab
-                        LaunchedEffect(pagerState.currentPage, width, maxWidth) {
+                        val activeTab = tab
+                        val activeIndex = ordered.indexOf(activeTab)
+                        LaunchedEffect(activeIndex, width, maxWidth, density) {
                             val itemPx = with(density) { width.dp.toPx() }
                             val viewportPx = with(density) { maxWidth.toPx() }
-                            val targetPx = ((pagerState.currentPage + 0.5f) * itemPx - viewportPx / 2f)
+                            val targetPx = ((activeIndex + 0.5f) * itemPx - viewportPx / 2f)
                                 .roundToInt()
                                 .coerceIn(0, barScroll.maxValue)
                             barScroll.animateScrollTo(targetPx)
@@ -360,7 +374,7 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
             key = { ordered[it].name },
         ) { page ->
             val pageTab = ordered[page]
-            val pageListState = listStates.getOrPut(pageTab) { LazyListState() }
+            val pageListState = listStates.getValue(pageTab)
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = pageListState,
@@ -397,7 +411,7 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
                                 }
                             }
                         }
-                        if (parent) VoiceButton(s.me ?: "")
+                        if (launchVoice != null) VoiceButton(launchVoice)
                         IconButton(onClick = { settingsOpen = true }) {
                             Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = Hub.Muted)
                         }
@@ -410,7 +424,10 @@ private fun MainScaffold(vm: HubViewModel, s: HubState) {
                     Tab.MEMOS -> item { MemosScreen(s, vm, memoBody, memoTo) }
                     Tab.SHOPPING -> item { ShoppingScreen() }
                     Tab.LIGHTS -> item { LightsScreen() }
-                    Tab.MAP -> item { MapScreen(s.me) }
+                    Tab.MAP -> item {
+                        // Keep an existing map intact through a cancelled swipe.
+                        MapScreen(s.me, active = pagerState.settledPage == page)
+                    }
                 }
             }
         }

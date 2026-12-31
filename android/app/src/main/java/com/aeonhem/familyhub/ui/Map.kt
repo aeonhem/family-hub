@@ -39,6 +39,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -161,7 +163,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 @Composable
-fun MapScreen(me: String?, vm: MapViewModel = viewModel()) {
+fun MapScreen(me: String?, active: Boolean) {
+    if (!active) {
+        Box(mapBounds.background(Hub.Card))
+        return
+    }
+    val vm: MapViewModel = viewModel()
     val s by vm.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     LifecycleResumeEffect(Unit) {
@@ -310,11 +317,13 @@ private fun askBatteryExemption(ctx: Context) {
 }
 
 /** OpenStreetMap through osmdroid, one pin per person, zoomed to fit everyone. */
+private val mapBounds = Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(20.dp))
+
 @SuppressLint("ClickableViewAccessibility")
 @Composable
 private fun FamilyMap(people: List<Position>) {
     AndroidView(
-        modifier = Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(20.dp)),
+        modifier = mapBounds,
         factory = { ctx ->
             Configuration.getInstance().apply {
                 // OSM's tile policy asks for a real app name; tiles are cached in the app's own cache.

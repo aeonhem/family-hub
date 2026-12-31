@@ -67,7 +67,14 @@ private sealed interface VoiceUi {
  * Shown to Julian and Sally only.
  */
 @Composable
-fun VoiceButton(person: String) {
+fun VoiceButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(Icons.Outlined.Mic, contentDescription = "Ask the house assistant", tint = Hub.Muted)
+    }
+}
+
+@Composable
+fun rememberVoiceLauncher(person: String): () -> Unit {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("familyhub", Context.MODE_PRIVATE) }
     var ui by remember { mutableStateOf<VoiceUi>(VoiceUi.Closed) }
@@ -98,10 +105,6 @@ fun VoiceButton(person: String) {
     fun openLive() {
         val hasMic = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (hasMic) ui = VoiceUi.Live else micPerm.launch(Manifest.permission.RECORD_AUDIO)
-    }
-
-    IconButton(onClick = { if (prefs.getString("schoolToken", null) == null) ui = VoiceUi.Link else openLive() }) {
-        Icon(Icons.Outlined.Mic, contentDescription = "Ask the house assistant", tint = Hub.Muted)
     }
 
     when (val current = ui) {
@@ -135,6 +138,7 @@ fun VoiceButton(person: String) {
             onClose = { ui = VoiceUi.Closed },
         )
     }
+    return { if (prefs.getString("schoolToken", null) == null) ui = VoiceUi.Link else openLive() }
 }
 
 @Composable
